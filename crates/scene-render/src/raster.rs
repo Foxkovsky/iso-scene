@@ -53,6 +53,13 @@ pub struct ImageMap {
     pub glow: u8,
 }
 
+/// Alternate ink inside the projected silhouette. No ink leaves the face texture visible.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InnerInk {
+    pub silhouette: Arc<crate::silhouette::Silhouette>,
+    pub color: Option<[u8; 3]>,
+}
+
 /// One drawing command for [`Framebuffer::draw`]. Points are in pixels with
 /// the view depth (larger is closer) as the third coordinate.
 #[derive(Clone, Debug, PartialEq)]
@@ -78,6 +85,7 @@ pub enum Shape {
         color: [u8; 3],
         bias: f64,
         width: f64,
+        inner: Option<InnerInk>,
     },
 }
 
@@ -193,7 +201,7 @@ impl Framebuffer {
 
     /// Draw a depth-tested one-pixel line. `bias` is in world blocks.
     pub fn line(&mut self, a: [f64; 3], b: [f64; 3], color: [u8; 3], bias: f64) {
-        self.whole().line(a, b, color, bias, 1.0);
+        self.whole().line(a, b, bias, 1.0, |_, _| Some(color));
     }
 
     /// Draw `shapes` in order, in parallel over horizontal bands. The result
@@ -324,8 +332,20 @@ impl Band<'_> {
                 color,
                 bias,
                 width,
+                inner,
             } => {
-                self.line(*a, *b, *color, *bias, *width);
+                if let Some(ink) = inner {
+                    let radius = (width / 2.0).ceil().max(1.0) as usize;
+                    self.line(*a, *b, *bias, *width, |x, y| {
+                        if ink.silhouette.interior(x, y, radius) {
+                            ink.color
+                        } else {
+                            Some(*color)
+                        }
+                    });
+                } else {
+                    self.line(*a, *b, *bias, *width, |_, _| Some(*color));
+                }
             }
         }
     }
@@ -445,7 +465,14 @@ impl Band<'_> {
         }
     }
 
-    fn line(&mut self, a: [f64; 3], b: [f64; 3], color: [u8; 3], bias: f64, width: f64) {
+    fn line(
+        &mut self,
+        a: [f64; 3],
+        b: [f64; 3],
+        bias: f64,
+        width: f64,
+        ink: impl Fn(usize, usize) -> Option<[u8; 3]>,
+    ) {
         if width <= 0.0 {
             return;
         }
@@ -462,13 +489,19 @@ impl Band<'_> {
             self.line_once(
                 [a[0] + offset[0], a[1] + offset[1], a[2]],
                 [b[0] + offset[0], b[1] + offset[1], b[2]],
-                color,
                 bias,
+                &ink,
             );
         }
     }
 
-    fn line_once(&mut self, a: [f64; 3], b: [f64; 3], color: [u8; 3], bias: f64) {
+    fn line_once(
+        &mut self,
+        a: [f64; 3],
+        b: [f64; 3],
+        bias: f64,
+        ink: &impl Fn(usize, usize) -> Option<[u8; 3]>,
+    ) {
         let delta_x = b[0] - a[0];
         let delta_y = b[1] - a[1];
         let samples = (delta_x.abs().max(delta_y.abs()) * 3.0).ceil().max(1.0) as usize;
@@ -510,8 +543,10 @@ impl Band<'_> {
             }
             let index = (py - self.top) * self.width + px;
             if z >= self.depth[index] - bias {
-                self.write(index, color);
-                self.glow[index] = 0;
+                if let Some(color) = ink(px, py) {
+                    self.write(index, color);
+                    self.glow[index] = 0;
+                }
             }
         }
     }
@@ -701,6 +736,7 @@ mod tests {
                     color: [200, 10, 10],
                     bias: 0.05,
                     width: 1.0,
+                    inner: None,
                 }
             } else {
                 Shape::Triangle {
@@ -786,6 +822,7 @@ mod tests {
                         color: [250, 0, 0],
                         bias: 0.05,
                         width: 1.0,
+                        inner: None,
                     }
                 } else {
                     Shape::Triangle {

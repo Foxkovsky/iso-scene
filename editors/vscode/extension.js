@@ -118,7 +118,10 @@ async function render(document, tab, token) {
         } else if (['map','fit','materials'].includes(tab)) {
             drafts.bind(file);
             const prepared = tab === 'materials' ? await drafts.prepare(runCli,dir) : { flags:[] };
-            const main = await furniture.sheet(runCli, source, base, path.join(dir, 'main'), [...furniture.modelScale(file), ...prepared.flags]);
+            const scaleFlags = furniture.modelScale(file);
+            const main = await furniture.sheet(runCli, source, base, path.join(dir, 'main'), [...scaleFlags, ...prepared.flags]);
+            const original = prepared.changes?.size
+                ? await furniture.sheet(runCli, source, base, path.join(dir, 'saved'), scaleFlags) : undefined;
             const sheets = [main];
             const catalog = tab === 'fit' ? furniture.library(file, vscode.workspace.workspaceFolders || []) : { entries: [] };
             if (catalog.dir) {
@@ -132,7 +135,7 @@ async function render(document, tab, token) {
             }
             if (token !== version) return;
             const controls = tab === 'materials' ? drafts.accept(main.inspection,prepared.changes) : undefined;
-            panel.webview.postMessage({ type: 'render', kind: tab, controls, sheets, entries: catalog.entries, reference, file });
+            panel.webview.postMessage({ type: 'render', kind: tab, controls, sheets, original: original && { manifest:original.manifest, images:original.images }, entries: catalog.entries, reference, file });
         } else if (tab === 'anim') {
             const stem = path.basename(source, path.extname(source));
             const animDir = path.join(dir, `${stem}-anim`);
@@ -239,6 +242,9 @@ nav{flex-wrap:wrap;z-index:2}
 #furniture .swatches canvas{margin:auto}
 #furniture input[type=color]{height:32px;width:62px;padding:2px}
 #furniture button:disabled{opacity:.5}
+#furniture .pair{display:flex;gap:12px;align-items:end;width:max-content}
+#furniture .pair canvas{background-color:var(--floor-color,#282e31)}
+#furniture .pair .tiles{background-image:repeating-linear-gradient(26.565deg,var(--grout) 0 1px,transparent 1px var(--spacing)),repeating-linear-gradient(-26.565deg,var(--grout) 0 1px,transparent 1px var(--spacing))}
 </style></head><body>
 <nav>
   <button data-tab="iso" class="active">Изометрия</button>

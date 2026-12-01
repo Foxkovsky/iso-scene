@@ -325,6 +325,49 @@ fn toml_material_colours_are_loaded() {
 }
 
 #[test]
+fn soft_ink_changes_only_the_interior_pixels() {
+    let source = r#"version 1;
+        material oak = "materials/soft-oak.toml";
+        object seat (6,4) { box at (0,0,0) size (6,4,2) bevel 0.5 material oak; }
+        render iso; scale 8; place seat at (0,0,0);"#;
+    let program = parse(source).expect("parse");
+    let mut scene = compile_scene(&program, &examples(), &examples()).expect("compile");
+    let root = std::env::temp_dir().join(format!("iso-edge-test-{}", std::process::id()));
+    fs::create_dir_all(&root).expect("create test dir");
+    let material = root.join("oak.toml");
+    let text = fs::read_to_string(&scene.materials["oak"]).expect("read example");
+    scene.materials.insert("oak".into(), material.clone());
+    for _ in 0..4 {
+        fs::write(&material, text.replace("0.25", "1.0")).expect("write baseline");
+        let before = render(&scene).expect("render baseline");
+        fs::write(&material, &text).expect("write softer edges");
+        let after = render(&scene).expect("render soft edges");
+        assert_ne!(before.rgba, after.rgba);
+        for (i, (a, b)) in before
+            .rgba
+            .chunks_exact(4)
+            .zip(after.rgba.chunks_exact(4))
+            .enumerate()
+        {
+            assert_eq!(a[3], b[3]);
+            if a != b {
+                let w = before.width as usize;
+                assert!(i % w > 0 && i % w + 1 < w && i >= w && i + w < before.rgba.len() / 4);
+                for neighbor in [i - 1, i + 1, i - w, i + w] {
+                    assert_eq!(
+                        before.rgba[neighbor * 4 + 3],
+                        255,
+                        "silhouette colour changed"
+                    );
+                }
+            }
+        }
+        scene.rotate_z(90);
+    }
+    fs::remove_dir_all(root).expect("clean test dir");
+}
+
+#[test]
 fn the_order_of_equivalent_placements_does_not_change_pixels() {
     let scene = |first: &str, second: &str| {
         compile_source(&format!(

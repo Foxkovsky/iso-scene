@@ -54,6 +54,14 @@ fn benches(c: &mut Criterion) {
         });
     });
 
+    let mut soft = materials.clone();
+    soft.insert("oak".to_owned(), examples().join("materials/soft-oak.toml"));
+    c.bench_function("sprite/chair-soft-edges@32", |b| {
+        b.iter(|| {
+            scene_backend_iso::render_object_sprite_at(&chair, 90, 0.0, 32, &soft).expect("renders")
+        });
+    });
+
     let wall = brick_wall(12, 16);
     c.bench_function("sprite/merged-wall-192@16", |b| {
         b.iter(|| {

@@ -255,6 +255,7 @@ pub fn render_with_origin(scene: &SceneGraph) -> Result<(OrthoImage, [f64; 2]), 
                 color: face.line,
                 bias,
                 width: face.line_width,
+                inner: None,
             });
         }
     }

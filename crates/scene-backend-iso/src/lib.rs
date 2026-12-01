@@ -496,10 +496,34 @@ fn prepare_with(
             owners.push(face.instance);
         }
     }
+    let silhouettes = if palettes
+        .values()
+        .any(|p| p.inner_outline_strength < 1.0 && p.outline_width > 0.0)
+    {
+        object_silhouettes(&faces, projected.clone(), width, height)
+    } else {
+        BTreeMap::new()
+    };
     for (face, points) in faces.iter().zip(projected) {
         if !face.outline {
             continue;
         }
+        let inner = if face.inner_strength < 1.0 {
+            silhouettes
+                .get(&face.instance)
+                .map(|mask| scene_render::raster::InnerInk {
+                    silhouette: Arc::clone(mask),
+                    color: (face.inner_strength > 0.0).then(|| {
+                        std::array::from_fn(|i| {
+                            let fill = f64::from(face.color[i]);
+                            (fill + (f64::from(face.line[i]) - fill) * face.inner_strength).round()
+                                as u8
+                        })
+                    }),
+                })
+        } else {
+            None
+        };
         for index in 0..points.len() {
             if face.hidden.get(index).copied().unwrap_or(false) {
                 continue;
@@ -510,6 +534,7 @@ fn prepare_with(
                 color: face.line,
                 bias,
                 width: face.line_width,
+                inner: inner.clone(),
             });
             owners.push(face.instance);
         }
@@ -544,6 +569,35 @@ fn prepare_with(
         owners,
         halo: scene.halo,
     })
+}
+
+fn object_silhouettes<'a>(
+    faces: &[Face],
+    projected: impl Iterator<Item = &'a [[f64; 3]]>,
+    width: usize,
+    height: usize,
+) -> BTreeMap<usize, Arc<scene_render::silhouette::Silhouette>> {
+    let mut silhouettes = BTreeMap::new();
+    for face in faces {
+        if face.outline && face.inner_strength < 1.0 && face.line_width > 0.0 {
+            silhouettes
+                .entry(face.instance)
+                .or_insert_with(scene_render::silhouette::Silhouette::default);
+        }
+    }
+    if !silhouettes.is_empty() {
+        for (face, points) in faces.iter().zip(projected) {
+            if !face.floor && face.image.is_none() {
+                if let Some(mask) = silhouettes.get_mut(&face.instance) {
+                    mask.add_face(points, width, height);
+                }
+            }
+        }
+    }
+    silhouettes
+        .into_iter()
+        .map(|(owner, mask)| (owner, Arc::new(mask)))
+        .collect()
 }
 
 /// Frames of an animation, prepared but not yet rasterized: their sizes are
@@ -1057,6 +1111,7 @@ struct Face {
     color: [u8; 3],
     line: [u8; 3],
     line_width: f64,
+    inner_strength: f64,
     outline: bool,
     texture: Option<Texture>,
     /// White light response for an albedo image; decals use white.
@@ -1156,6 +1211,7 @@ fn collect_faces(
                     color: [255, 255, 255],
                     line: [0, 0, 0],
                     line_width: 1.0,
+                    inner_strength: 1.0,
                     outline: false,
                     texture: None,
                     texture_tint: [255, 255, 255],
@@ -1190,6 +1246,7 @@ fn collect_faces(
                     color: iso_color(&normal, &palette, light),
                     line: palette.line,
                     line_width: palette.outline_width,
+                    inner_strength: palette.inner_outline_strength,
                     outline,
                     texture: palette.texture.clone(),
                     texture_tint: scene_render::material::apply_light(
@@ -1234,6 +1291,7 @@ fn collect_faces(
             color: iso_color(&normal, &palette, light),
             line: palette.line,
             line_width: palette.outline_width,
+            inner_strength: palette.inner_outline_strength,
             outline: false,
             texture: palette.texture.clone(),
             texture_tint: scene_render::material::apply_light(
@@ -1664,6 +1722,7 @@ mod tests {
             color: [128, 128, 128],
             line: [30, 32, 38],
             line_width: 1.0,
+            inner_strength: 1.0,
             outline: true,
             floor: false,
             group: None,

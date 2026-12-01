@@ -61,7 +61,7 @@ class MaterialDrafts {
     }
     change(name, key, value) {
         const record = this.records.get(name);
-        if (!record || !['color','outline','strength','specular'].includes(key)) return false;
+        if (!record || !['color','outline','strength','specular','inner_outline_strength'].includes(key)) return false;
         record.patch = { ...record.patch, [key]:value };
         record.edited = undefined;
         return true;

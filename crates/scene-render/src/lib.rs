@@ -5,6 +5,7 @@ pub mod image;
 pub mod material;
 pub mod mesh;
 pub mod raster;
+pub mod silhouette;
 
 pub use image::{Image, Rect, composite_over, read_png, write_png};
 pub use material::{Palette, Texture, builtin};

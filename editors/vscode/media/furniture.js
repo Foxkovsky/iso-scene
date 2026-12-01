@@ -1,6 +1,6 @@
 'use strict';
 
-const furnitureState = { file: '', name: '', angle: 0, zoom: 2, floor: true, marks: {} };
+const furnitureState = { file: '', name: '', angle: 0, zoom: 2, floor: true, compare: false, comparisonFloor: 'slate', marks: {} };
 let furnitureGeneration = 0;
 
 function element(tag, parent, text) {
@@ -19,6 +19,15 @@ function choice(parent, label, options, value, change) {
     return select;
 }
 
+function decodePages(images) {
+    return Promise.all(images.map(async data => {
+        const image = new Image();
+        image.src = 'data:image/png;base64,' + data;
+        await image.decode();
+        return image;
+    }));
+}
+
 async function showFurniture(message, api, info) {
     const generation = ++furnitureGeneration;
     const root = document.querySelector('#furniture');
@@ -27,14 +36,11 @@ async function showFurniture(message, api, info) {
         Object.assign(state, { file: message.file, name: '', marks: {} });
     }
     const items = [];
+    let savedPages;
     try {
+        if (message.original) savedPages = await decodePages(message.original.images);
         for (const { manifest, images, inspection } of message.sheets) {
-            const pages = await Promise.all(images.map(async data => {
-                const image = new Image();
-                image.src = 'data:image/png;base64,' + data;
-                await image.decode();
-                return image;
-            }));
+            const pages = await decodePages(images);
             for (const name of new Set(manifest.sprites.map(s => s.name))) {
                 items.push({ name, pages, sprites: manifest.sprites.filter(s => s.name === name), parts: inspection.parts[name] });
             }
@@ -55,8 +61,8 @@ async function showFurniture(message, api, info) {
         if (!fit) choice(tools, 'Предмет', items.map(i => [i.name,i.name]), selected.name,
             v => { state.name = v; paint(); });
         if (message.kind === 'materials') {
-            materialPanel(root, tools, selected, message, api, paint);
-            info.textContent = 'Масштаб ' + scale + ' px/ед. · четыре ракурса';
+            materialPanel(root, tools, selected, message, api, paint, savedPages);
+            info.textContent = 'Масштаб ' + scale + ' px/ед. · ' + (state.compare ? 'сравнение 1×' : 'четыре ракурса');
             return;
         }
         choice(tools, 'Ракурс', [0,90,180,270].map(n => [n,n+'°']), state.angle,
@@ -193,7 +199,7 @@ function measurements(root, items, state, paint) {
     }
 }
 
-function materialPanel(root, tools, item, message, api, paint) {
+function materialPanel(root, tools, item, message, api, paint, savedPages) {
     const aliases = [...new Set(item.parts.map(p => p.material))].filter(name => Object.hasOwn(message.controls,name));
     const name = aliases.includes(furnitureState.material) ? furnitureState.material : aliases[0];
     const record = message.controls[name];
@@ -202,7 +208,7 @@ function materialPanel(root, tools, item, message, api, paint) {
         choice(tools,'Материал',aliases.map(n => [n,n]),name,v => {furnitureState.material = v; paint();});
         const fields = element('div',root);
         fields.className = 'tools';
-        for (const [key,label] of [['color','Базовый цвет'],['outline','Контур'],['strength','Сила фактуры'],['specular','Блик']]) {
+        for (const [key,label] of [['color','Базовый цвет'],['outline','Контур'],['inner_outline_strength','Внутренние рёбра'],['strength','Сила фактуры'],['specular','Блик']]) {
             const value = record.values[key];
             const field = element('label',fields,label);
             const input = element('input',field);
@@ -210,7 +216,7 @@ function materialPanel(root, tools, item, message, api, paint) {
                 input.type = 'color'; input.value = value;
             } else {
                 input.type = 'number'; input.step = '0.01'; input.min = '0';
-                if (key === 'specular') input.max = '1';
+                if (key === 'specular' || key === 'inner_outline_strength') input.max = '1';
                 input.value = value ?? ''; input.disabled = value === null;
             }
             input.oninput = () => {
@@ -228,6 +234,39 @@ function materialPanel(root, tools, item, message, api, paint) {
         reset.disabled = !record.dirty;
         reset.onclick = () => send('materialReset');
     } else element('p',root,'У предмета нет материалов из TOML.');
+    choice(tools,'Показ', [['views','Четыре ракурса'],['pair','До / после · 1×']],
+        furnitureState.compare ? 'pair' : 'views', v => { furnitureState.compare = v === 'pair'; paint(); });
+    if (furnitureState.compare) {
+        const state = furnitureState;
+        choice(tools,'Ракурс',[0,90,180,270].map(n => [n,n+'°']),state.angle,
+            v => { state.angle = Number(v); paint(); });
+        choice(tools,'Пол',[['slate','Серая плитка'],['sand','Песочная плитка'],['none','Без плитки']],state.comparisonFloor,
+            v => { state.comparisonFloor = v; paint(); });
+        const scroll = element('div',root);
+        scroll.className = 'scroll';
+        const pair = element('div',scroll);
+        pair.className = 'pair';
+        const current = item.sprites.find(s => s.rotation === state.angle);
+        const saved = message.original?.manifest.sprites.find(s => s.name === item.name && s.rotation === state.angle) || current;
+        const scale = message.sheets[0].manifest.scale;
+        for (const [label,frame,pages] of [['До · сохранено',saved,savedPages || item.pages],['После · предпросмотр',current,item.pages]]) {
+            const fig = element('figure',pair);
+            element('figcaption',fig,label);
+            const c = element('canvas',fig);
+            c.width = frame.w;
+            c.height = frame.h;
+            if (state.comparisonFloor !== 'none') {
+                const warm = state.comparisonFloor === 'sand';
+                c.className = 'tiles';
+                c.style.setProperty('--floor-color',warm ? '#a9997c' : '#343b39');
+                c.style.setProperty('--grout',warm ? '#928369' : '#515a55');
+                c.style.setProperty('--spacing',2 * scale * Math.max(1,Math.round(32/scale)) / Math.sqrt(5) + 'px');
+                c.style.backgroundPosition = frame.anchor.x + 'px ' + frame.anchor.y + 'px';
+            }
+            c.getContext('2d').drawImage(pages[frame.page],frame.x,frame.y,frame.w,frame.h,0,0,frame.w,frame.h);
+        }
+        return;
+    }
     const grid = element('div',root);
     grid.className = 'swatches';
     for (const s of item.sprites) {

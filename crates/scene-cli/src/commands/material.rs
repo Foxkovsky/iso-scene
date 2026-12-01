@@ -1,4 +1,4 @@
-//! Inspect and edit the four material controls without rewriting unrelated TOML.
+//! Inspect and edit material controls without rewriting unrelated TOML.
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -32,9 +32,9 @@ pub(super) fn inspect(path: &Path, edits: &Value) -> Result<Value, String> {
                 }
                 Toml::from(rgb)
             }
-            "specular" | "strength" => {
+            "inner_outline_strength" | "specular" | "strength" => {
                 let n = value.as_f64().ok_or("expected a number")?;
-                if n < 0.0 || (key == "specular" && n > 1.0) {
+                if n < 0.0 || (key != "strength" && n > 1.0) {
                     return Err(format!("invalid {key}"));
                 }
                 Toml::from(n)
@@ -54,8 +54,9 @@ pub(super) fn inspect(path: &Path, edits: &Value) -> Result<Value, String> {
             tex("type").and_then(Item::as_str),
             Some("wood" | "fabric" | "glass")
         );
+    #[allow(clippy::cast_precision_loss)]
     let number = |item: Option<&Item>, default| {
-        item.and_then(|v| v.as_float().or_else(|| v.to_string().trim().parse().ok()))
+        item.and_then(|v| v.as_float().or_else(|| v.as_integer().map(|n| n as f64)))
             .unwrap_or(default)
     };
     // Keep the original text verbatim for optimistic concurrency checks.
@@ -67,6 +68,7 @@ pub(super) fn inspect(path: &Path, edits: &Value) -> Result<Value, String> {
         "original":source, "edited":edited, "image":image,
         "values":{"color":doc.get("color").and_then(Item::as_str),
             "outline":doc.get("outline").and_then(Item::as_str).unwrap_or("#202126"),
+            "inner_outline_strength":number(doc.get("inner_outline_strength"),1.0),
             "specular":number(doc.get("specular"),0.0),
             "strength":procedural.then(|| number(tex("strength"),0.08))}
     }))

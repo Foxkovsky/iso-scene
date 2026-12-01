@@ -85,6 +85,7 @@ pub struct Palette {
     pub specular: f64,
     /// Outline thickness in screen pixels; the reference is 1.
     pub outline_width: f64,
+    pub inner_outline_strength: f64,
 }
 
 /// Scene lighting: the sun position and the ambient floor.
@@ -190,6 +191,7 @@ fn palette(top: [u8; 3], right: [u8; 3], left: [u8; 3], line: [u8; 3]) -> Palett
         metallic: 0.0,
         specular: 0.0,
         outline_width: 1.0,
+        inner_outline_strength: 1.0,
     }
 }
 
@@ -320,6 +322,14 @@ pub fn load(path: &Path) -> Result<Palette, String> {
         }
         None => 1.0,
     };
+    if let Some(value) = table.get("inner_outline_strength") {
+        let n = value
+            .as_float()
+            .or_else(|| value.as_integer().map(|n| n as f64))
+            .filter(|n| (0.0..=1.0).contains(n))
+            .ok_or("inner_outline_strength must be a number in 0..=1")?;
+        palette.inner_outline_strength = n;
+    }
     palette.texture = parse_texture(table.get("texture"), path.parent())?;
     palette.emission = match table.get("emission").and_then(toml::Value::as_str) {
         Some(value) => Some(parse_hex(value)?),
@@ -472,6 +482,7 @@ fn tone_pair(base: [u8; 3], line: [u8; 3]) -> Palette {
         metallic: 0.0,
         specular: 0.0,
         outline_width: 1.0,
+        inner_outline_strength: 1.0,
     }
 }
 
