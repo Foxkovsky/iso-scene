@@ -80,7 +80,7 @@ async function showFurniture(message, api, info) {
         const row = fit ? items : [selected, selected];
         const frames = row.map(it => it.sprites.find(s => s.rotation === state.angle));
         const baseline = Math.max(...frames.map(s => s.anchor.y));
-        const below = Math.max(...frames.map(s => Math.max(s.h - s.anchor.y, (s.footprint.width + s.footprint.depth) * scale / 4 + 2)));
+        const below = Math.max(...frames.map(s => s.h - s.anchor.y + 12));
         if (fit) {
             strip.classList.add('tiles','comparison');
             strip.style.setProperty('--spacing', 2 * unit * scale / Math.sqrt(5) + 'px');
@@ -92,8 +92,10 @@ async function showFurniture(message, api, info) {
             const c = element('canvas',fig);
             const fp = sprite.footprint;
             const radius = (fp.width + fp.depth) * scale / 2 + 3;
-            const left = fit ? Math.max(0, Math.ceil(radius - sprite.anchor.x)) : 0;
-            c.width = fit ? left + Math.max(sprite.w,Math.ceil(sprite.anchor.x + radius)) : sprite.w;
+            // The declared footprint can dwarf the actual solid. Clip guides
+            // outside the cell margin instead of allocating a world-sized bitmap.
+            const left = fit ? Math.min(24, Math.max(0, Math.ceil(radius - sprite.anchor.x))) : 0;
+            c.width = fit ? left + Math.min(sprite.w + 24, Math.max(sprite.w,Math.ceil(sprite.anchor.x + radius))) : sprite.w;
             c.height = fit ? Math.ceil(baseline + below) : sprite.h;
             c.style.width = c.width * factor + 'px';
             c.style.height = c.height * factor + 'px';

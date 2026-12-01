@@ -9,7 +9,9 @@ function modelScale(file) {
     if (!file.endsWith('.model')) return [];
     const scene = file.slice(0, -6) + '.scene';
     if (!fs.existsSync(scene)) return [];
-    const scale = fs.readFileSync(scene, 'utf8').replace(/\/\/[^\n]*/g, '').match(/\bscale\s+(\d+)\s*;/);
+    const directives = fs.readFileSync(scene, 'utf8')
+        .replace(/"(?:\\.|[^"\\])*"|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ' ');
+    const scale = directives.match(/\bscale\s+(\d+)\s*;/);
     return scale ? ['--scale', scale[1]] : [];
 }
 

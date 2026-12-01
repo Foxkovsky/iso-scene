@@ -391,6 +391,7 @@ pub fn keywords() -> Vec<&'static str> {
         "turn",
         "facing",
         "glow",
+        "bevel",
     ]);
     words
 }

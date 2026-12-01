@@ -559,3 +559,18 @@ fn floor_receives_cast_shadows() {
         "the floor did not receive a shadow"
     );
 }
+
+#[test]
+fn upper_bevel_changes_all_four_views_and_zero_keeps_the_box() {
+    for rotation in [0, 90, 180, 270] {
+        let pixels = |bevel| {
+            let source = format!(
+                "version 1; object slab (12,8) {{ box at (0,0,0) size (12,8,2) {bevel} material wood; }} render iso; scale 4; place slab at (0,0,0) rot {rotation};"
+            );
+            render_source(&source).expect("render slab").rgba
+        };
+        let plain = pixels("");
+        assert_eq!(plain, pixels("bevel 0"));
+        assert_ne!(plain, pixels("bevel 1"));
+    }
+}

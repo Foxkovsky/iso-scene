@@ -222,7 +222,7 @@ object chair (1.8, 1.8) {
 
 | Команда | `at` | Параметры |
 |---|---|---|
-| `box` | минимальный угол `(x, y, z)` | `size (w, d, h)` — протяжённости |
+| `box` | минимальный угол `(x, y, z)` | `size (w, d, h)` — протяжённости, необязательный `bevel` — ширина верхней фаски |
 | `cyl` | центр основания `(x, y, z)` | `radius r`, `height h` |
 | `sphere` | центр `(x, y, z)` | `radius r` |
 | `slantbox` | минимальный угол основания | `size (w, d, h)`, `offset (dx, dy)` — сдвиг верхней грани |
@@ -232,6 +232,11 @@ object chair (1.8, 1.8) {
 - `w`, `d`, `h`, `r` должны быть `> 0`; иначе `E0307`.
 - Координаты и размеры конечны и по модулю не больше `1_000_000` блоков.
 - `material` необязателен; по умолчанию `wood`.
+
+- `bevel <выражение>` перед material снимает четыре верхних ребра box под 45°.
+  Обе формы box принимают ширину в единицах модели. Она должна быть ≥ 0,
+  ≤ высоты и строго меньше половины каждой стороны в плане. Ноль и отсутствие
+  параметра дают обычный параллелепипед. Пример — `examples/bevel.model`.
 
 ### 6.1 Материалы
 
@@ -308,6 +313,10 @@ seed = 7
   по умолчанию `0.5`, `0`, `0`, то есть плоская заливка без блика.
 - Псевдоним материала уникален в пределах файла; конфликт при include —
   `E0303`.
+
+Команда `material <путь.toml> '<JSON-объект>'` выводит исходный и изменённый
+TOML и значения полей панели. Принимаются `color`, `outline`, `specular` и
+`strength`. Последнее поле меняет `texture.strength` процедурной фактуры.
 
 ### 6.2 Зеркало
 
@@ -590,6 +599,15 @@ iso-scene tiled scene.scene -o out/tiled
   в object layer;
 - рядом пишется `preview.png` для сравнения с ISO-рендером.
 
+### Измерения при экспорте спрайтов
+
+С флагом `sprites --inspect` рядом с листом появится `inspection.json`.
+Поле `parts` содержит для каждого объекта вычисленные границы деталей
+в единицах модели (`min`, `max`) и имена материалов в порядке объявления.
+Поле `materials` связывает имена с путями к исходным TOML.
+Флаг `--material-controls` добавляет значения полей панели, а
+`--material-preview <имя> <путь.toml>` подставляет черновик при экспорте.
+
 ## 12. Версионирование
 
 - `version 1` — текущая версия.
@@ -602,25 +620,3 @@ iso-scene tiled scene.scene -o out/tiled
 - [`examples/chair.model`](../examples/chair.model)
 - [`examples/desk.model`](../examples/desk.model)
 - [`examples/classroom.scene`](../examples/classroom.scene)
-
-### Sprite inspection
-
-With `sprites --inspect` the exporter also writes `inspection.json` next to
-the sheet. Its `parts` map contains each object's evaluated local bounds
-(`min`, `max` in model units) and material per part in declaration order.
-`materials` maps scene material names to their resolved TOML files.
-
-### Фаска верхних рёбер box
-
-Обе формы box принимают `bevel <выражение>` перед material. Ширина фаски
-измеряется в единицах модели. Четыре наклонные грани под 45° соединяют
-боковины с уменьшенной верхней плоскостью. Ширина должна быть ≥ 0, ≤ высоты
-и строго меньше половины каждой стороны в плане. Значение 0 и отсутствие
-параметра дают обычный параллелепипед.
-
-В редакторе значения color и outline задаются как #RRGGBB, specular —
-от 0 до 1, texture.strength — неотрицательное число для процедурных фактур.
-Команда `material <путь.toml> '<JSON-объект>'` выводит исходный и изменённый
-TOML и значения полей. Ключ strength относится к таблице texture.
-Команда sprites принимает `--material-preview <имя> <путь.toml>` для
-рендера с черновиком и `--material-controls` для получения значений панели.

@@ -2,14 +2,19 @@
 // Подсказки для нового синтаксиса iso-scene.
 module.exports = {
     box: {
-        signature: 'box at (x, y, z) size (w, d, h) [material]',
+        signature: 'box at (x, y, z) size (w, d, h) [bevel b] [material]',
         description: 'Прямоугольный блок: дальний нижний угол и размеры. Размеры — в блоках.',
         snippet: 'box at (${1:0}, ${2:0}, ${3:0}) size (${4:1}, ${5:1}, ${6:1}) material ${7:wood}'
     },
     'box from': {
-        signature: 'box from (x1, y1, z1) to (x2, y2, z2) [material]',
+        signature: 'box from (x1, y1, z1) to (x2, y2, z2) [bevel b] [material]',
         description: 'Блок по двум противоположным углам; порядок точек любой.',
         snippet: 'box from (${1:0}, ${2:0}, ${3:0}) to (${4:1}, ${5:1}, ${6:1}) material ${7:wood}'
+    },
+    bevel: {
+        signature: 'bevel ширина',
+        description: 'Фаска четырёх верхних рёбер box под 45°. Ширина задаётся в единицах модели.',
+        snippet: 'bevel ${1:0.1}'
     },
     cyl: {
         signature: 'cyl at (x, y, z) radius r height h [material]',

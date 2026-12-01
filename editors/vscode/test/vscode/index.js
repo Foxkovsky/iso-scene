@@ -189,7 +189,7 @@ const checks = {
             await until('fallback hover', async () => {
                 const result = await vscode.commands.executeCommand(
                     'vscode.executeHoverProvider', document.uri, position(document, 'box at', 1));
-                return hoverText(result).includes('size (w, d, h) [material]');
+                return hoverText(result).includes('size (w, d, h) [bevel b] [material]');
             });
         } finally {
             await config.update('executable', working, vscode.ConfigurationTarget.Workspace);
@@ -211,7 +211,7 @@ const checks = {
             const hovers = await until('fallback hover', async () => {
                 const result = await vscode.commands.executeCommand(
                     'vscode.executeHoverProvider', document.uri, position(document, 'box at', 1));
-                return hoverText(result).includes('size (w, d, h) [material]') ? result : undefined;
+                return hoverText(result).includes('size (w, d, h) [bevel b] [material]') ? result : undefined;
             });
             assert.ok(hovers.length > 0);
         } finally {
