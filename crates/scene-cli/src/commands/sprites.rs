@@ -48,10 +48,22 @@ fn run(args: Vec<String>) -> Parsed<ExitCode> {
         halo: inputs.halo.unwrap_or_default(),
     };
 
-    let report = scene_export_sprites::export(&objects, &inputs.materials, &options, &flags.output)
+    let mut render_materials = inputs.materials.clone();
+    for (name, path) in &flags.material_previews {
+        let slot = render_materials
+            .get_mut(name)
+            .ok_or_else(|| usage(format!("unknown material {name}")))?;
+        slot.clone_from(path);
+    }
+    let report = scene_export_sprites::export(&objects, &render_materials, &options, &flags.output)
         .map_err(|diagnostic| failed(&diagnostic))?;
-    if flags.inspect {
-        write_inspection(&flags.output, &objects, &inputs.materials)?;
+    if let Some(mode) = flags.inspection {
+        write_inspection(
+            &flags.output,
+            &objects,
+            &inputs.materials,
+            matches!(mode, Inspection::Materials),
+        )?;
     }
     println!(
         "wrote {} ({}x{} cells of {}x{}, {} sprites, {} frames, scale {scale}); {} and {}",
@@ -86,6 +98,7 @@ fn write_inspection(
     dir: &Path,
     objects: &[SheetObject],
     materials: &BTreeMap<String, PathBuf>,
+    controls: bool,
 ) -> Parsed<()> {
     use serde_json::json;
     let geometry: BTreeMap<_, _> = objects
@@ -103,14 +116,28 @@ fn write_inspection(
             (&entry.name, parts)
         })
         .collect();
-    let data = json!({"parts":geometry, "materials":materials});
+    let mut data = json!({"parts":geometry, "materials":materials});
+    if controls {
+        let mut values = BTreeMap::new();
+        for (name, path) in materials {
+            let material = super::material::inspect(path, &json!({})).map_err(usage)?;
+            values.insert(name, material);
+        }
+        data["controls"] = json!(values);
+    }
     std::fs::write(dir.join("inspection.json"), data.to_string())
         .map_err(|error| usage(format!("writing inspection.json: {error}")))
 }
 
 /// Everything given on the command line.
+enum Inspection {
+    Geometry,
+    Materials,
+}
+
 struct Flags {
-    inspect: bool,
+    material_previews: BTreeMap<String, PathBuf>,
+    inspection: Option<Inspection>,
     paths: Vec<String>,
     output: PathBuf,
     name: String,
@@ -134,7 +161,8 @@ struct Flags {
 #[allow(clippy::too_many_lines)]
 fn parse(args: Vec<String>) -> Parsed<Flags> {
     let mut flags = Flags {
-        inspect: false,
+        material_previews: BTreeMap::new(),
+        inspection: None,
         paths: Vec::new(),
         output: PathBuf::from("out/sprites"),
         name: "sheet".to_string(),
@@ -161,7 +189,17 @@ fn parse(args: Vec<String>) -> Parsed<Flags> {
     while let Some(argument) = args.next() {
         match argument.as_str() {
             "--out" | "-o" => flags.output = PathBuf::from(args.value("--out")?),
-            "--inspect" => flags.inspect = true,
+            "--material-preview" => {
+                let name = args.value("--material-preview")?;
+                let path = PathBuf::from(args.value("--material-preview")?);
+                flags.material_previews.insert(name, path);
+            }
+            "--material-controls" => {
+                flags.inspection = Some(Inspection::Materials);
+            }
+            "--inspect" => {
+                flags.inspection.get_or_insert(Inspection::Geometry);
+            }
             "--base" => flags.base = Some(PathBuf::from(args.value("--base")?)),
             "--name" => flags.name = args.value("--name")?,
             "--scale" => {

@@ -534,3 +534,32 @@ fn a_model_without_a_scene_reports_the_default_scale() {
     assert!(!String::from_utf8_lossy(&output.stdout).contains("pass --scale"));
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn material_draft_preserves_comments_face_tones_and_texture_settings() {
+    let dir = scratch("material-draft");
+    let source = "# palette\ncolor = \"#987654\"\ntop = \"#bc9876\"\n[texture]\ntype = \"wood\"\nseed = 13\nstrength = 0.06 # grain\n";
+    write(&dir, "wood.toml", source);
+    let result = binary()
+        .current_dir(&dir)
+        .args([
+            "material",
+            "wood.toml",
+            r##"{"strength":0.12,"outline":"#554433"}"##,
+        ])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{}", stderr(&result));
+    let data: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    let edited = data["edited"].as_str().unwrap();
+    for token in [
+        "# palette",
+        "top = \"#bc9876\"",
+        "seed = 13",
+        "strength = 0.12 # grain",
+    ] {
+        assert!(edited.contains(token), "{edited}");
+    }
+    assert_eq!(fs::read_to_string(dir.join("wood.toml")).unwrap(), source);
+    fs::remove_dir_all(dir).unwrap();
+}

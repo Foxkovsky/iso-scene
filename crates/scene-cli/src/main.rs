@@ -38,6 +38,7 @@ fn main() -> ExitCode {
         "tiled" => commands::tiled::tiled_scene(args.collect()),
         "import-tiled" => commands::import_tiled::import_tiled(args.collect()),
         "animate" => commands::animate::animate_scene(args.collect()),
+        "material" => commands::material::material(&args.collect::<Vec<_>>()),
         "sprites" => commands::sprites::sprites_scene(args.collect()),
         "limits" => commands::limits::limits(args.collect()),
         "help" => commands::help::help(args.collect()),
@@ -64,6 +65,7 @@ pub(crate) fn print_help() {
     println!(
         "                  (several rotations write <stem>-<angle>.png into --out, a directory)"
     );
+    println!("  material <toml> <JSON patch>   preview edits as TOML and control values");
     println!("  voxel <file>    export a .scene as a MagicaVoxel .vox model");
     println!("  tiled <file>    export a .scene as an isometric Tiled map");
     println!("                  --walls <file> adds a 16-way wall tile layer with Wang set");
@@ -92,6 +94,9 @@ pub(crate) fn print_help() {
     println!("                  --shadow contact|none bakes or omits the contact shadow");
     println!("                  --padding <px> leaves transparent gaps around cells");
     println!("                  --debug-grid also writes <name>.debug.png with cell borders");
+    println!(
+        "                  --inspect writes editor measurements; --material-preview <name> <toml> substitutes a draft"
+    );
     println!("                  --atlas also writes <name>.atlas.json for Phaser/PixiJS");
     println!("                  --max-rows <n> splits the sheet into pages of n rows");
     println!("                  --projection iso|top|front|side (default: the scene's render)");

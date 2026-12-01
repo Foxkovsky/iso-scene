@@ -8,6 +8,7 @@ const os = require('os');
 const path = require('path');
 const furniture = require('./furniture');
 let reference = '';
+const drafts = new furniture.MaterialDrafts();
 const figureHelp = require('./figure_help');
 const { LspClient } = require('./lsp_client');
 
@@ -114,8 +115,10 @@ async function render(document, tab, token) {
             );
             if (token !== version) return;
             panel.webview.postMessage({ type: 'render', kind: 'iso', images });
-        } else if (tab === 'map' || tab === 'fit') {
-            const main = await furniture.sheet(runCli, source, base, path.join(dir, 'main'), furniture.modelScale(file));
+        } else if (['map','fit','materials'].includes(tab)) {
+            drafts.bind(file);
+            const prepared = tab === 'materials' ? await drafts.prepare(runCli,dir) : { flags:[] };
+            const main = await furniture.sheet(runCli, source, base, path.join(dir, 'main'), [...furniture.modelScale(file), ...prepared.flags]);
             const sheets = [main];
             const catalog = tab === 'fit' ? furniture.library(file, vscode.workspace.workspaceFolders || []) : { entries: [] };
             if (catalog.dir) {
@@ -128,7 +131,8 @@ async function render(document, tab, token) {
                 }
             }
             if (token !== version) return;
-            panel.webview.postMessage({ type: 'render', kind: tab, sheets, entries: catalog.entries, reference, file });
+            const controls = tab === 'materials' ? drafts.accept(main.inspection,prepared.changes) : undefined;
+            panel.webview.postMessage({ type: 'render', kind: tab, controls, sheets, entries: catalog.entries, reference, file });
         } else if (tab === 'anim') {
             const stem = path.basename(source, path.extname(source));
             const animDir = path.join(dir, `${stem}-anim`);
@@ -219,18 +223,24 @@ nav{flex-wrap:wrap;z-index:2}
 #furniture label{display:grid;gap:4px;font-size:12px;color:var(--vscode-descriptionForeground)}
 #furniture select,#furniture input{font:inherit;color:var(--vscode-input-foreground);background:var(--vscode-input-background);border:1px solid var(--vscode-input-border,#52575b);padding:4px}
 #furniture .strip{display:flex;align-items:end;width:max-content;min-width:100%;background-color:#282e31}
-#furniture .tiles{background-color:#343b39;background-image:linear-gradient(26.565deg,transparent 48%,#515a55 49%,#515a55 51%,transparent 52%),linear-gradient(-26.565deg,transparent 48%,#515a55 49%,#515a55 51%,transparent 52%);background-size:var(--tile-w) var(--tile-h)}
+#furniture .tiles{background-color:#343b39;background-image:repeating-linear-gradient(26.565deg,#515a55 0 1px,transparent 1px var(--spacing)),repeating-linear-gradient(-26.565deg,#515a55 0 1px,transparent 1px var(--spacing));background-size:auto}
 #furniture .scroll{overflow:auto}
 #furniture canvas{display:block;width:auto;height:auto;max-width:none;background:transparent;border-radius:0;image-rendering:pixelated}
 #furniture figure{margin:0;padding:8px}
 #furniture figcaption{font-size:12px;margin:6px;color:#cbd2cc}
 #furniture h3{margin:16px 0 4px}
 #furniture .readout{border-left:2px solid #90ab99;padding:4px 10px;margin:6px 0}
+#furniture .swatches{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px}
+#furniture .swatches figure{overflow:auto;background:#292f31;border-radius:4px}
+#furniture .swatches canvas{margin:auto}
+#furniture input[type=color]{height:32px;width:62px;padding:2px}
+#furniture button:disabled{opacity:.5}
 </style></head><body>
 <nav>
   <button data-tab="iso" class="active">Изометрия</button>
   <button data-tab="map">Как на карте</button>
   <button data-tab="fit">Примерка</button>
+  <button data-tab="materials">Материалы</button>
   <button data-tab="drawing">Чертёж</button>
   <button data-tab="anim">Анимация</button>
   <button data-tab="voxel">Воксели</button>
@@ -278,17 +288,33 @@ function start(document) {
             panel.webview.asWebviewUri(vscode.Uri.file(path.join(__dirname, 'media', 'furniture.js'))));
         panel.onDidDispose(() => {
             ++version;
+            drafts.reset();
             panel = undefined;
             current = undefined;
             clearTimeout(timer);
         });
-        panel.webview.onDidReceiveMessage((m) => {
+        panel.webview.onDidReceiveMessage(async (m) => {
             if (m.type === 'ready') schedule(current);
+            if (activeTab === 'materials' && current?.uri.fsPath === m.file && drafts.file === m.file) {
+                const record = drafts.records.get(m.name);
+                if (m.type === 'materialChange' && drafts.change(m.name,m.key,m.value)) schedule(current);
+                if (m.type === 'materialReset' && record) {
+                    drafts.records.delete(m.name);
+                    schedule(current);
+                }
+                if (m.type === 'materialSave' && record?.edited !== undefined) {
+                    try {
+                        await saveMaterial(m.name, record);
+                    } catch (error) {
+                        vscode.window.showErrorMessage(String(error.message || error));
+                    }
+                }
+            }
             if (m.type === 'reference' && activeTab === 'fit' && typeof m.name === 'string') {
                 reference = m.name;
                 schedule(current);
             }
-            if (m.type === 'tab' && ['map', 'fit', 'iso', 'drawing', 'anim', 'voxel'].includes(m.tab)) {
+            if (m.type === 'tab' && ['materials', 'map', 'fit', 'iso', 'drawing', 'anim', 'voxel'].includes(m.tab)) {
                 activeTab = m.tab;
                 schedule(current);
             }
@@ -297,6 +323,20 @@ function start(document) {
         panel.reveal(vscode.ViewColumn.Beside, true);
         schedule(document);
     }
+}
+
+async function saveMaterial(name, record) {
+    const edited = record.edited;
+    const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(record.path));
+    if (drafts.records.get(name) !== record || record.edited !== edited) return;
+    if (doc.isDirty || doc.getText() !== record.original || fs.readFileSync(record.path,'utf8') !== record.original) {
+        throw Error('TOML уже изменён. Сохраните изменения в редакторе и сбросьте черновик.');
+    }
+    const edit = new vscode.WorkspaceEdit();
+    edit.replace(doc.uri,new vscode.Range(doc.positionAt(0),doc.positionAt(record.original.length)),edited);
+    if (!await vscode.workspace.applyEdit(edit) || !await doc.save()) throw Error('Не удалось сохранить материал.');
+    if (drafts.records.get(name) === record) drafts.records.delete(name);
+    if (panel && current) schedule(current);
 }
 
 async function build(document) {

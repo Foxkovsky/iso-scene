@@ -26,3 +26,4 @@ scene-server = { path = "../scene-server" }
 scene-syntax = { path = "../scene-syntax" }
 
 serde_json = "1"
+toml_edit = "0.22"

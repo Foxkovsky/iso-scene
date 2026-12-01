@@ -54,6 +54,11 @@ async function showFurniture(message, api, info) {
         const selected = items.find(i => i.name === state.name) || items[0];
         if (!fit) choice(tools, 'Предмет', items.map(i => [i.name,i.name]), selected.name,
             v => { state.name = v; paint(); });
+        if (message.kind === 'materials') {
+            materialPanel(root, tools, selected, message, api, paint);
+            info.textContent = 'Масштаб ' + scale + ' px/ед. · четыре ракурса';
+            return;
+        }
         choice(tools, 'Ракурс', [0,90,180,270].map(n => [n,n+'°']), state.angle,
             v => { state.angle = Number(v); paint(); });
         if (fit) {
@@ -87,8 +92,7 @@ async function showFurniture(message, api, info) {
             c.style.height = c.height * factor + 'px';
             if (state.floor || fit) {
                 c.className = 'tiles';
-                c.style.setProperty('--tile-w', 2 * unit * scale * factor + 'px');
-                c.style.setProperty('--tile-h', unit * scale * factor + 'px');
+                c.style.setProperty('--spacing', 2 * unit * scale * factor / Math.sqrt(5) + 'px');
                 c.style.backgroundPosition = sprite.anchor.x * factor + 'px ' + (fit ? baseline : sprite.anchor.y) * factor + 'px';
                 if (fit) fig.style.padding = '0';
             }
@@ -128,5 +132,51 @@ function measurements(root, items, state) {
             if (part) element('strong',tools,part[edge][2] + ' ед.').className = 'readout';
         }
         fill();
+    }
+}
+
+function materialPanel(root, tools, item, message, api, paint) {
+    const aliases = [...new Set(item.parts.map(p => p.material))].filter(name => Object.hasOwn(message.controls,name));
+    const name = aliases.includes(furnitureState.material) ? furnitureState.material : aliases[0];
+    const record = message.controls[name];
+    const send = (type,extra = {}) => api.postMessage({type, file:message.file, name, ...extra});
+    if (record) {
+        choice(tools,'Материал',aliases.map(n => [n,n]),name,v => {furnitureState.material = v; paint();});
+        const fields = element('div',root);
+        fields.className = 'tools';
+        for (const [key,label] of [['color','Базовый цвет'],['outline','Контур'],['strength','Сила фактуры'],['specular','Блик']]) {
+            const value = record.values[key];
+            const field = element('label',fields,label);
+            const input = element('input',field);
+            if (key === 'color' || key === 'outline') {
+                input.type = 'color'; input.value = value;
+            } else {
+                input.type = 'number'; input.step = '0.01'; input.min = '0';
+                if (key === 'specular') input.max = '1';
+                input.value = value ?? ''; input.disabled = value === null;
+            }
+            input.oninput = () => {
+                if (input.value && input.validity.valid) {
+                    save.disabled = true;
+                    reset.disabled = false;
+                    send('materialChange',{key,value:input.type === 'color' ? input.value : Number(input.value)});
+                }
+            };
+        }
+        const save = element('button',fields,'Сохранить ' + record.filename);
+        save.disabled = !record.dirty;
+        save.onclick = () => {save.disabled = true; send('materialSave');};
+        const reset = element('button',fields,'Сбросить');
+        reset.disabled = !record.dirty;
+        reset.onclick = () => send('materialReset');
+    } else element('p',root,'У предмета нет материалов из TOML.');
+    const grid = element('div',root);
+    grid.className = 'swatches';
+    for (const s of item.sprites) {
+        const fig = element('figure',grid);
+        const c = element('canvas',fig);
+        c.width = s.w; c.height = s.h;
+        c.getContext('2d').drawImage(item.pages[s.page],s.x,s.y,s.w,s.h,0,0,s.w,s.h);
+        element('figcaption',fig,s.rotation+'°');
     }
 }

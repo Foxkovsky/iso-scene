@@ -139,7 +139,9 @@ impl Light {
 /// Apply the scene light and material response to one flat face.
 #[must_use]
 pub fn apply_light(color: [u8; 3], normal: [f64; 3], palette: &Palette, light: Light) -> [u8; 3] {
-    use std::ops::Mul;
+    if light == Light::default() && palette.metallic == 0.0 && palette.specular == 0.0 {
+        return color;
+    }
     // Metal has little diffuse light; the energy moves to the highlight.
     let diffuse = light.face_factor(normal) * (1.0 - 0.25 * palette.metallic);
     let mut shaded = [
@@ -147,9 +149,16 @@ pub fn apply_light(color: [u8; 3], normal: [f64; 3], palette: &Palette, light: L
         tone(color[1], diffuse),
         tone(color[2], diffuse),
     ];
-    let sun = light.sun_direction();
-    let dot = normal[0].mul(sun[0]) + normal[1].mul(sun[1]) + normal[2].mul(sun[2]);
-    if palette.specular > 0.0 && dot > 0.0 {
+    if palette.specular > 0.0 {
+        // Newell normals carry the area of the polygon. Only its direction
+        // belongs in the highlight response, regardless of furniture size.
+        let length = normal.iter().map(|n| n * n).sum::<f64>().sqrt();
+        let sun = light.sun_direction();
+        let dot = normal.iter().zip(sun).map(|(n, s)| n * s).sum::<f64>();
+        if length == 0.0 || dot <= 0.0 {
+            return shaded;
+        }
+        let dot = (dot / length).min(1.0);
         let gloss = (1.0 - palette.roughness).clamp(0.0, 1.0);
         let strength = palette.specular * (0.35 + 0.65 * gloss) * dot.powf(1.0 + 4.0 * gloss);
         // A metal tints its highlight with the base colour, a dielectric with white.
@@ -658,6 +667,17 @@ mod light_tests {
         let lit = apply_light(palette.top, [0.0, 0.0, 1.0], &palette, bright);
         assert_ne!(lit, default);
         assert!(lit[0] > default[0], "{lit:?} vs {default:?}");
+    }
+
+    #[test]
+    fn large_textured_faces_keep_their_colour_with_a_highlight() {
+        let mut palette = builtin("wood").expect("wood");
+        palette.specular = 0.08;
+        let base = [112, 151, 131];
+        let unit = apply_light(base, [0.0, 0.0, 1.0], &palette, Light::default());
+        let tabletop = apply_light(base, [0.0, 0.0, 15000.0], &palette, Light::default());
+        assert_eq!(unit, tabletop);
+        assert!(tabletop[1] > tabletop[0] && tabletop[1] < 180);
     }
 
     #[test]

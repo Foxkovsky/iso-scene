@@ -52,7 +52,7 @@
 ```bash
 cargo install --path crates/scene-cli
 cd editors/vscode && npx @vscode/vsce package
-code --install-extension iso-scene-0.8.0.vsix
+code --install-extension iso-scene-0.9.0.vsix
 ```
 
 CLI ищется в `PATH`, затем в `~/.cargo/bin/iso-scene`; путь задаётся
@@ -76,7 +76,7 @@ F12, автодополнение, символы, `.walls`, сборка, пр�
 ```bash
 make vscode-it                       # из исходников расширения
 VSCODE=/usr/share/code/code xvfb-run -a \
-    node editors/vscode/test/vscode/run.js --vsix iso-scene-0.8.0.vsix
+    node editors/vscode/test/vscode/run.js --vsix iso-scene-0.9.0.vsix
 ```
 
 `VSCODE` — исполняемый файл редактора (у Arch-пакета это
@@ -100,3 +100,13 @@ VSCODE=/usr/share/code/code xvfb-run -a \
 Для reading-room сиденье стула — верх детали №10 (50), столешница — верх
 детали №10 стола (80). Свободная высота зависит от места под столом:
 под основанием №8 — 72, под ящиком №11 — 63, под задней царгой №7 — 62.
+
+Верхние рёбра столешницы или подушки можно снять параметром `bevel`,
+например `box at (0,0,0) size (60,44,5) bevel 3 material sage;`.
+
+На вкладке **Материалы** выберите предмет и материал. Четыре кадра
+обновляются после изменения базового цвета, контура, силы процедурной
+фактуры или блика. **Сохранить** записывает выбранный TOML, в том числе
+для других предметов, использующих этот файл. **Сбросить** возвращает
+сохранённые значения. Для пробы на библиотечной мебели используйте копию
+сцены, модели и каталога materials. Явные тона top/right/left сохраняются.

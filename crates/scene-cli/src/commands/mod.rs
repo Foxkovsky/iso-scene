@@ -5,6 +5,7 @@ pub(crate) mod help;
 pub(crate) mod import_tiled;
 pub(crate) mod inspect;
 pub(crate) mod limits;
+pub(crate) mod material;
 pub(crate) mod render;
 pub(crate) mod sprites;
 pub(crate) mod tiled;
