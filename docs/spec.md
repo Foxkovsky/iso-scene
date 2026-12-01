@@ -602,3 +602,10 @@ iso-scene tiled scene.scene -o out/tiled
 - [`examples/chair.model`](../examples/chair.model)
 - [`examples/desk.model`](../examples/desk.model)
 - [`examples/classroom.scene`](../examples/classroom.scene)
+
+### Sprite inspection
+
+With `sprites --inspect` the exporter also writes `inspection.json` next to
+the sheet. Its `parts` map contains each object's evaluated local bounds
+(`min`, `max` in model units) and material per part in declaration order.
+`materials` maps scene material names to their resolved TOML files.

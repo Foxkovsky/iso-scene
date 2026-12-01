@@ -21,6 +21,7 @@ function switchTab(next) {
     tab = next;
     if (changed) vscode.postMessage({ type: 'tab', tab: next });
     buttons.forEach((b) => b.classList.toggle('active', b.dataset.tab === next));
+    document.querySelector('#furniture').hidden = !['map', 'fit'].includes(next);
     iso.style.display = next === 'iso' ? 'grid' : 'none';
     views.style.display = next === 'drawing' ? 'grid' : 'none';
     anims.style.display = next === 'anim' ? 'grid' : 'none';
@@ -174,6 +175,10 @@ window.addEventListener('message', (event) => {
     if (m.type === 'error') { info.textContent = 'Ошибка: ' + m.text; return; }
     if (m.type !== 'render') return;
     if (!data) data = {};
+    if (['map', 'fit'].includes(m.kind)) {
+        if (tab === m.kind) showFurniture(m, vscode, info);
+        return;
+    }
     if (m.kind === 'voxel') {
         try {
             if (m.voxelError) throw Error(m.voxelError);

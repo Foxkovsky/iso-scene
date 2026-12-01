@@ -50,6 +50,9 @@ fn run(args: Vec<String>) -> Parsed<ExitCode> {
 
     let report = scene_export_sprites::export(&objects, &inputs.materials, &options, &flags.output)
         .map_err(|diagnostic| failed(&diagnostic))?;
+    if flags.inspect {
+        write_inspection(&flags.output, &objects, &inputs.materials)?;
+    }
     println!(
         "wrote {} ({}x{} cells of {}x{}, {} sprites, {} frames, scale {scale}); {} and {}",
         report.image.display(),
@@ -78,8 +81,36 @@ fn run(args: Vec<String>) -> Parsed<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// Optional editor data, in local model units before projection.
+fn write_inspection(
+    dir: &Path,
+    objects: &[SheetObject],
+    materials: &BTreeMap<String, PathBuf>,
+) -> Parsed<()> {
+    use serde_json::json;
+    let geometry: BTreeMap<_, _> = objects
+        .iter()
+        .map(|entry| {
+            let parts: Vec<_> = entry
+                .object
+                .parts
+                .iter()
+                .map(|part| {
+                    let bounds = part.primitive.local_bounds();
+                    json!({"min":bounds.min, "max":bounds.max, "material":part.material})
+                })
+                .collect();
+            (&entry.name, parts)
+        })
+        .collect();
+    let data = json!({"parts":geometry, "materials":materials});
+    std::fs::write(dir.join("inspection.json"), data.to_string())
+        .map_err(|error| usage(format!("writing inspection.json: {error}")))
+}
+
 /// Everything given on the command line.
 struct Flags {
+    inspect: bool,
     paths: Vec<String>,
     output: PathBuf,
     name: String,
@@ -103,6 +134,7 @@ struct Flags {
 #[allow(clippy::too_many_lines)]
 fn parse(args: Vec<String>) -> Parsed<Flags> {
     let mut flags = Flags {
+        inspect: false,
         paths: Vec::new(),
         output: PathBuf::from("out/sprites"),
         name: "sheet".to_string(),
@@ -129,6 +161,7 @@ fn parse(args: Vec<String>) -> Parsed<Flags> {
     while let Some(argument) = args.next() {
         match argument.as_str() {
             "--out" | "-o" => flags.output = PathBuf::from(args.value("--out")?),
+            "--inspect" => flags.inspect = true,
             "--base" => flags.base = Some(PathBuf::from(args.value("--base")?)),
             "--name" => flags.name = args.value("--name")?,
             "--scale" => {

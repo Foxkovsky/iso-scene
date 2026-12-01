@@ -6,6 +6,8 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const furniture = require('./furniture');
+let reference = '';
 const figureHelp = require('./figure_help');
 const { LspClient } = require('./lsp_client');
 
@@ -64,8 +66,7 @@ function runCli(args, cwd) {
     });
 }
 
-function liveFile(document) {
-    const dir = path.join(os.tmpdir(), 'iso-scene-live');
+function liveFile(document, dir = path.join(os.tmpdir(), 'iso-scene-live')) {
     fs.mkdirSync(dir, { recursive: true });
     const ext = path.extname(document.uri.fsPath) || '.scene';
     const hash = crypto.createHash('sha1').update(document.uri.fsPath).digest('hex').slice(0, 12);
@@ -98,9 +99,9 @@ async function render(document, tab, token) {
     const base = path.dirname(file);
     panel.webview.postMessage({ type: 'status', text: 'Обновление…' });
     if (status) status.text = '$(sync~spin) Scene';
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'iso-preview-'));
     try {
-        const source = liveFile(document);
-        const dir = path.dirname(source);
+        const source = liveFile(document, dir);
         if (tab === 'iso') {
             // One process renders all four sides; four compiles per keystroke
             // was the preview's main cost on big scenes.
@@ -113,6 +114,21 @@ async function render(document, tab, token) {
             );
             if (token !== version) return;
             panel.webview.postMessage({ type: 'render', kind: 'iso', images });
+        } else if (tab === 'map' || tab === 'fit') {
+            const main = await furniture.sheet(runCli, source, base, path.join(dir, 'main'), furniture.modelScale(file));
+            const sheets = [main];
+            const catalog = tab === 'fit' ? furniture.library(file, vscode.workspace.workspaceFolders || []) : { entries: [] };
+            if (catalog.dir) {
+                for (const name of new Set(['shared/character.model', reference])) {
+                    if (!catalog.entries.includes(name)) continue;
+                    const ref = path.join(catalog.dir, name);
+                    if (ref === file) continue;
+                    sheets.push(await furniture.sheet(runCli, ref, path.dirname(ref), path.join(dir, String(sheets.length)),
+                        ['--scale', String(main.manifest.scale)]));
+                }
+            }
+            if (token !== version) return;
+            panel.webview.postMessage({ type: 'render', kind: tab, sheets, entries: catalog.entries, reference, file });
         } else if (tab === 'anim') {
             const stem = path.basename(source, path.extname(source));
             const animDir = path.join(dir, `${stem}-anim`);
@@ -149,22 +165,23 @@ async function render(document, tab, token) {
         }
         if (!lsp) diagnostics.delete(document.uri);
     } catch (error) {
-        showError(document, error.message || error);
+        if (token === version) showError(document, error.message || error);
     } finally {
-        if (status) status.text = '$(eye) Scene';
+        fs.rmSync(dir, { recursive: true, force: true });
+        if (token === version && status) status.text = '$(eye) Scene';
     }
 }
 
 function schedule(document) {
     clearTimeout(timer);
+    const token = ++version;
     timer = setTimeout(() => {
         if (!panel || !document || document.isClosed) return;
-        version += 1;
-        render(document, activeTab, version);
+        render(document, activeTab, token);
     }, config().delay);
 }
 
-function html(nonce, uri, voxUri) {
+function html(nonce, uri, voxUri, furnitureUri) {
     return `<!doctype html><html lang="ru"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">
 <style>
@@ -196,14 +213,30 @@ img{max-width:100%;image-rendering:pixelated;display:none}
 #anims figcaption{text-align:center;color:#9aa0a8;font-size:12px;margin-top:4px}
 canvas{width:100%;height:70vh;touch-action:none;display:none;background:#202226;border-radius:8px}
 #hint{padding:8px;color:#9aa0a8}
+nav{flex-wrap:wrap;z-index:2}
+#furniture{padding:4px 12px 16px}
+#furniture .tools{display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin:8px 0 16px}
+#furniture label{display:grid;gap:4px;font-size:12px;color:var(--vscode-descriptionForeground)}
+#furniture select,#furniture input{font:inherit;color:var(--vscode-input-foreground);background:var(--vscode-input-background);border:1px solid var(--vscode-input-border,#52575b);padding:4px}
+#furniture .strip{display:flex;align-items:end;width:max-content;min-width:100%;background-color:#282e31}
+#furniture .tiles{background-color:#343b39;background-image:linear-gradient(26.565deg,transparent 48%,#515a55 49%,#515a55 51%,transparent 52%),linear-gradient(-26.565deg,transparent 48%,#515a55 49%,#515a55 51%,transparent 52%);background-size:var(--tile-w) var(--tile-h)}
+#furniture .scroll{overflow:auto}
+#furniture canvas{display:block;width:auto;height:auto;max-width:none;background:transparent;border-radius:0;image-rendering:pixelated}
+#furniture figure{margin:0;padding:8px}
+#furniture figcaption{font-size:12px;margin:6px;color:#cbd2cc}
+#furniture h3{margin:16px 0 4px}
+#furniture .readout{border-left:2px solid #90ab99;padding:4px 10px;margin:6px 0}
 </style></head><body>
 <nav>
   <button data-tab="iso" class="active">Изометрия</button>
+  <button data-tab="map">Как на карте</button>
+  <button data-tab="fit">Примерка</button>
   <button data-tab="drawing">Чертёж</button>
   <button data-tab="anim">Анимация</button>
   <button data-tab="voxel">Воксели</button>
 </nav>
 <div id="info">Загрузка…</div>
+<section id="furniture" hidden></section>
 <div id="iso">
   <figure><img alt="Изометрия 0°"><figcaption>0°</figcaption></figure>
   <figure><img alt="Изометрия 90°"><figcaption>90°</figcaption></figure>
@@ -219,6 +252,7 @@ canvas{width:100%;height:70vh;touch-action:none;display:none;background:#202226;
 <canvas id="canvas"></canvas>
 <div id="hint"></div>
 <script nonce="${nonce}" src="${voxUri}"></script>
+<script nonce="${nonce}" src="${furnitureUri}"></script>
 <script nonce="${nonce}" src="${uri}"></script>
 </body></html>`;
 }
@@ -240,15 +274,21 @@ function start(document) {
         const nonce = crypto.randomBytes(16).toString('hex');
         const uri = panel.webview.asWebviewUri(vscode.Uri.file(path.join(__dirname, 'media', 'viewer.js')));
         const voxUri = panel.webview.asWebviewUri(vscode.Uri.file(path.join(__dirname, 'media', 'vox.js')));
-        panel.webview.html = html(nonce, uri, voxUri);
+        panel.webview.html = html(nonce, uri, voxUri,
+            panel.webview.asWebviewUri(vscode.Uri.file(path.join(__dirname, 'media', 'furniture.js'))));
         panel.onDidDispose(() => {
+            ++version;
             panel = undefined;
             current = undefined;
             clearTimeout(timer);
         });
         panel.webview.onDidReceiveMessage((m) => {
             if (m.type === 'ready') schedule(current);
-            if (m.type === 'tab' && ['iso', 'drawing', 'anim', 'voxel'].includes(m.tab)) {
+            if (m.type === 'reference' && activeTab === 'fit' && typeof m.name === 'string') {
+                reference = m.name;
+                schedule(current);
+            }
+            if (m.type === 'tab' && ['map', 'fit', 'iso', 'drawing', 'anim', 'voxel'].includes(m.tab)) {
                 activeTab = m.tab;
                 schedule(current);
             }
@@ -323,7 +363,7 @@ async function sprites(document) {
         const result = await runCli([
             'sprites', path.basename(file), '--base', base,
             '--views', views.label, '--pivot', pivot.label,
-            '--name', stem, '--atlas', '--debug-grid', '-o', outDir
+            ...furniture.modelScale(file), '--name', stem, '--atlas', '--debug-grid', '-o', outDir
         ], base);
         output.appendLine(result.stdout.trim());
         diagnostics.delete(document.uri);
