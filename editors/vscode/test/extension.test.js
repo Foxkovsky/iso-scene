@@ -8,7 +8,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const Module = require('module');
-const { pathToFileURL } = require('url');
+const { pathToFileURL, fileURLToPath } = require('url');
 
 const repo = path.resolve(__dirname, '..', '..', '..');
 const cli = process.env.ISO_SCENE || ['release', 'debug']
@@ -27,7 +27,7 @@ function fakeVscode(dir) {
         constructor(sl, sc, el, ec) { Object.assign(this, { sl, sc, el, ec }); }
     }
     class Uri {
-        constructor(text) { this.text = text; this.scheme = 'file'; this.fsPath = new URL(text).pathname; }
+        constructor(text) { this.text = text; this.scheme = 'file'; this.fsPath = fileURLToPath(text); }
         toString() { return this.text; }
         static parse(text) { return new Uri(text); }
         static file(file) { return new Uri(pathToFileURL(file).toString()); }
