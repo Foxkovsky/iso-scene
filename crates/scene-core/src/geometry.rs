@@ -10,6 +10,7 @@ use scene_syntax::ast::{Axis, Background, RenderKind};
 #[derive(Clone, Debug, PartialEq)]
 pub enum Primitive {
     Box {
+        bevel: f64,
         at: [f64; 3],
         size: [f64; 3],
     },
@@ -54,7 +55,7 @@ impl Primitive {
     #[must_use]
     pub fn local_bounds(&self) -> Bounds {
         match self {
-            Self::Box { at, size } => Bounds::from_min_max(*at, add(*at, *size)),
+            Self::Box { at, size, .. } => Bounds::from_min_max(*at, add(*at, *size)),
             Self::Cyl { at, radius, height } => Bounds::from_min_max(
                 [at[0] - radius, at[1] - radius, at[2]],
                 [at[0] + radius, at[1] + radius, at[2] + height],
@@ -117,7 +118,8 @@ impl Primitive {
     #[must_use]
     fn mirrored(&self, axis: Axis, width: f64, depth: f64) -> Self {
         match self {
-            Self::Box { at, size } => Self::Box {
+            Self::Box { at, size, bevel } => Self::Box {
+                bevel: *bevel,
                 at: mirror_at(*at, *size, axis, width, depth),
                 size: *size,
             },
@@ -185,10 +187,11 @@ impl Primitive {
             _ => (dx, dy),
         };
         match self {
-            Self::Box { at, size } => {
+            Self::Box { at, size, bevel } => {
                 let (x1, y1) = point(at[0], at[1]);
                 let (x2, y2) = point(at[0] + size[0], at[1] + size[1]);
                 Self::Box {
+                    bevel: *bevel,
                     at: [x1.min(x2), y1.min(y2), at[2]],
                     size: [(x2 - x1).abs(), (y2 - y1).abs(), size[2]],
                 }
@@ -265,7 +268,8 @@ impl Primitive {
     pub(crate) fn translated(&self, offset: [f64; 3]) -> Self {
         let shift = |at: &[f64; 3]| [at[0] + offset[0], at[1] + offset[1], at[2] + offset[2]];
         match self {
-            Self::Box { at, size } => Self::Box {
+            Self::Box { at, size, bevel } => Self::Box {
+                bevel: *bevel,
                 at: shift(at),
                 size: *size,
             },

@@ -21,7 +21,13 @@ pub struct MeshFace {
 #[must_use]
 pub fn primitive_faces(primitive: &Primitive) -> Vec<MeshFace> {
     match primitive {
-        Primitive::Box { at, size } => box_faces(*at, *size),
+        Primitive::Box { at, size, bevel } => {
+            if *bevel > 0.0 {
+                beveled_box_faces(*at, *size, *bevel)
+            } else {
+                box_faces(*at, *size)
+            }
+        }
         Primitive::Cyl { at, radius, height } => cylinder_faces(*at, *radius, *height),
         Primitive::Sphere { at, radius } => sphere_faces(*at, *radius),
         Primitive::SlantBox { at, size, offset } => slant_box_faces(*at, *size, *offset),
@@ -75,6 +81,30 @@ fn box_faces(at: [f64; 3], size: [f64; 3]) -> Vec<MeshFace> {
         vec![[x, y, z], [x1, y, z], [x1, y, z1], [x, y, z1]],
         true,
     );
+    faces
+}
+
+fn beveled_box_faces([x, y, z]: [f64; 3], [w, d, h]: [f64; 3], bevel: f64) -> Vec<MeshFace> {
+    let ring = |inset: f64, height: f64| {
+        [
+            [x + inset, y + inset, z + height],
+            [x + w - inset, y + inset, z + height],
+            [x + w - inset, y + d - inset, z + height],
+            [x + inset, y + d - inset, z + height],
+        ]
+    };
+    let bottom = ring(0.0, 0.0);
+    let shoulder = ring(0.0, h - bevel);
+    let top = ring(bevel, h);
+    let mut faces = Vec::with_capacity(10);
+    add_face(&mut faces, top.to_vec(), true);
+    add_face(&mut faces, bottom.iter().rev().copied().collect(), true);
+    for (lo, hi) in [(&bottom, &shoulder), (&shoulder, &top)] {
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            add_face(&mut faces, vec![lo[i], lo[j], hi[j], hi[i]], true);
+        }
+    }
     faces
 }
 

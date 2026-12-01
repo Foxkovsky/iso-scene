@@ -1113,11 +1113,13 @@ impl Evaluator {
         }
 
         let primitive = match shape {
-            Shape::Box { size, .. } => Primitive::Box {
-                at,
-                size: self.positive_triple(size, scopes, span, "box size")?,
-            },
-            Shape::BoxBetween { from, to, .. } => {
+            Shape::Box { size, bevel, .. } => {
+                let size = self.positive_triple(size, scopes, span, "box size")?;
+                self.box_primitive(at, size, bevel.as_ref(), scopes)?
+            }
+            Shape::BoxBetween {
+                from, to, bevel, ..
+            } => {
                 let start = self.coordinates(from, scopes, span)?;
                 let end = self.coordinates(to, scopes, span)?;
                 let size = [
@@ -1132,14 +1134,16 @@ impl Evaluator {
                         span,
                     ));
                 }
-                Primitive::Box {
-                    at: [
+                self.box_primitive(
+                    [
                         start[0].min(end[0]),
                         start[1].min(end[1]),
                         start[2].min(end[2]),
                     ],
                     size,
-                }
+                    bevel.as_ref(),
+                    scopes,
+                )?
             }
             Shape::Cyl { radius, height, .. } => Primitive::Cyl {
                 at,
@@ -1177,6 +1181,33 @@ impl Evaluator {
             material,
             group: None,
         })
+    }
+
+    fn box_primitive(
+        &self,
+        at: [f64; 3],
+        size: [f64; 3],
+        expr: Option<&Expr>,
+        scopes: &Scopes,
+    ) -> Result<Primitive, Diagnostic> {
+        let bevel = if let Some(expr) = expr {
+            let width = self.number(expr, scopes, "bevel")?;
+            if !width.is_finite()
+                || width < 0.0
+                || width > size[2]
+                || width * 2.0 >= size[0].min(size[1])
+            {
+                return Err(diag(
+                    "E0304",
+                    "bevel must fit the height and leave a positive top face",
+                    expr.span,
+                ));
+            }
+            width
+        } else {
+            0.0
+        };
+        Ok(Primitive::Box { at, size, bevel })
     }
 
     fn compile_decal(

@@ -291,12 +291,14 @@ pub enum Shape {
     Box {
         at: [Expr; 3],
         size: [Expr; 3],
+        bevel: Option<Expr>,
         material: Option<String>,
     },
     /// `box from (x, y, z) to (x, y, z)`; the corners may come in any order.
     BoxBetween {
         from: [Expr; 3],
         to: [Expr; 3],
+        bevel: Option<Expr>,
         material: Option<String>,
     },
     Cyl {

@@ -609,3 +609,11 @@ With `sprites --inspect` the exporter also writes `inspection.json` next to
 the sheet. Its `parts` map contains each object's evaluated local bounds
 (`min`, `max` in model units) and material per part in declaration order.
 `materials` maps scene material names to their resolved TOML files.
+
+### Фаска верхних рёбер box
+
+Обе формы box принимают `bevel <выражение>` перед material. Ширина фаски
+измеряется в единицах модели. Четыре наклонные грани под 45° соединяют
+боковины с уменьшенной верхней плоскостью. Ширина должна быть ≥ 0, ≤ высоты
+и строго меньше половины каждой стороны в плане. Значение 0 и отсутствие
+параметра дают обычный параллелепипед.

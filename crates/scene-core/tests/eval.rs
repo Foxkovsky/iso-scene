@@ -805,3 +805,13 @@ fn floor_material_is_stored_and_declared_once() {
     );
     assert_eq!(error, "E0303");
 }
+
+#[test]
+fn box_bevel_must_leave_a_top_face() {
+    for width in ["-1", "3", "2"] {
+        let source = format!(
+            "version 1; object slab (4, 6) {{ box from (4,6,1) to (0,0,0) bevel {width}; }} render iso; scale 1; place slab at (0,0,0);"
+        );
+        assert_eq!(compile_error(&source), "E0304");
+    }
+}

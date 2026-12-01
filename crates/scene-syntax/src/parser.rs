@@ -650,6 +650,7 @@ impl Parser {
                     Shape::BoxBetween {
                         from,
                         to,
+                        bevel: self.parse_optional_bevel()?,
                         material: self.parse_optional_material()?,
                     }
                 } else {
@@ -659,6 +660,7 @@ impl Parser {
                     Shape::Box {
                         at,
                         size,
+                        bevel: self.parse_optional_bevel()?,
                         material: self.parse_optional_material()?,
                     }
                 }
@@ -810,6 +812,12 @@ impl Parser {
         self.expect(&TokenKind::Offset, "`offset`")?;
         let (offset, _) = self.parse_pair()?;
         Ok(offset)
+    }
+
+    fn parse_optional_bevel(&mut self) -> Result<Option<Expr>, Diagnostic> {
+        self.eat_word("bevel")
+            .then(|| self.parse_expr())
+            .transpose()
     }
 
     fn parse_optional_material(&mut self) -> Result<Option<String>, Diagnostic> {

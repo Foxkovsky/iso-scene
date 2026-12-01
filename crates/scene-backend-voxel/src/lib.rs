@@ -433,11 +433,12 @@ fn to_local(point: [f64; 3], instance: &Instance) -> [f64; 3] {
 fn contains(primitive: &Primitive, p: [f64; 3]) -> bool {
     const EPS: f64 = 1e-9;
     match primitive {
-        Primitive::Box { at, size } => {
-            p[0] >= at[0] - EPS
-                && p[0] <= at[0] + size[0] + EPS
-                && p[1] >= at[1] - EPS
-                && p[1] <= at[1] + size[1] + EPS
+        Primitive::Box { at, size, bevel } => {
+            let inset = (p[2] - (at[2] + size[2] - bevel)).max(0.0);
+            p[0] >= at[0] + inset - EPS
+                && p[0] <= at[0] + size[0] - inset + EPS
+                && p[1] >= at[1] + inset - EPS
+                && p[1] <= at[1] + size[1] - inset + EPS
                 && p[2] >= at[2] - EPS
                 && p[2] <= at[2] + size[2] + EPS
         }

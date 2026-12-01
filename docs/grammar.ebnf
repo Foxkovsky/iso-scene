@@ -90,8 +90,8 @@ mirror          = "mirror", ( "x" | "y" ), ";" ;
 shape           = shape_kind, shape_args, [ "material", ident ], ";" ;
 shape_kind      = "box" | "cyl" | "sphere" | "slantbox" | "slantcyl" | "ramp" ;
 
-shape_args      = "at", tuple3, "size", tuple3            (* box        *)
-                | "from", tuple3, "to", tuple3           (* box        *)
+shape_args      = "at", tuple3, "size", tuple3, [ "bevel", expr ] (* box *)
+                | "from", tuple3, "to", tuple3, [ "bevel", expr ] (* box *)
                 | "at", tuple3, "radius", expr, "height", expr  (* cyl   *)
                 | "at", tuple3, "radius", expr             (* sphere     *)
                 | "at", tuple3, "size", tuple3, "offset", pair   (* slantbox *)

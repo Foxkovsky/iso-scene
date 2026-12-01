@@ -1,0 +1,9 @@
+version 1;
+
+object cushion (8, 6) {
+    box at (0, 0, 0) size (w, d, 2) bevel 0.75;
+}
+
+object tabletop (12, 8) {
+    box from (0, 0, 7) to (w, d, 8) bevel 0.5;
+}
