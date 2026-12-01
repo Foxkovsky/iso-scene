@@ -230,6 +230,10 @@ nav{flex-wrap:wrap;z-index:2}
 #furniture figcaption{font-size:12px;margin:6px;color:#cbd2cc}
 #furniture h3{margin:16px 0 4px}
 #furniture .readout{border-left:2px solid #90ab99;padding:4px 10px;margin:6px 0}
+#furniture .comparison{min-width:0}
+#furniture .comparison figure{padding:0}
+#furniture .comparison canvas{margin:auto}
+#furniture .comparison figcaption{white-space:nowrap;background:#292f31;margin:0;padding:8px}
 #furniture .swatches{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px}
 #furniture .swatches figure{overflow:auto;background:#292f31;border-radius:4px}
 #furniture .swatches canvas{margin:auto}
