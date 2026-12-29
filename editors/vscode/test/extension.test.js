@@ -209,3 +209,23 @@ async function checkPreview(fake, state, file) {
         assert.notDeepStrictEqual(changed.sheets[0].images, mapped.sheets[0].images);
     } finally { close(); }
 }
+
+test('the extension and the installed build have the same version', { skip: !cli }, () => {
+    const expected = require('../package.json').version;
+    const version = require('node:child_process').execFileSync(cli, ['--version'], {encoding: 'utf8'});
+    assert.strictEqual(version.trim(), 'iso-scene ' + expected);
+});
+
+test('the model catalogue includes nested rooms and ignores build output', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'iso-library-'));
+    try {
+        for (const name of ['shared/character', 'stankin/student/student', 'old/test', 'out/test', '.git/test']) {
+            const file = path.join(root, 'objects', name + '.model');
+            fs.mkdirSync(path.dirname(file), {recursive: true});
+            fs.writeFileSync(file, 'version 1;');
+        }
+        const { library } = require('../furniture');
+        assert.deepStrictEqual(library(path.join(root, 'room.scene'), []).entries,
+            ['shared/character.model','stankin/student/student.model']);
+    } finally { fs.rmSync(root, {recursive: true, force: true}); }
+});

@@ -493,3 +493,125 @@ fn a_door_gap_survives_the_round_trip() {
     assert_eq!(layers(&first), layers(&second));
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn the_current_wall_layers_override_the_saved_layout_even_when_empty() {
+    let dir = scratch("wall-edits");
+    let mut map = serde_json::json!({
+        "type":"map","orientation":"isometric", "width":4, "height":1, "tileheight":16,
+        "properties":[{"name":"iso_walls_layout","value":"#DW."},{"name":"iso_walls_height","value":2}],
+        "tilesets":[{"firstgid":1,"tiles":[{"id":0,"properties":[{"name":"mask","value":4}]}]}],
+        "layers":[
+            {"type":"tilelayer","name":"walls-back","data":[0,0,0,1]},
+            {"type":"tilelayer","name":"walls-front","data":[0,0,1,0]}]
+    });
+    for (index, expected) in [".D##", ".DW."].into_iter().enumerate() {
+        let path = format!("map-{index}.tmj");
+        write(&dir.join(&path), &map.to_string());
+        let target = format!("out-{index}");
+        let result = binary()
+            .current_dir(&dir)
+            .args(["import-tiled", &path, "-o", &target])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let walls = fs::read_to_string(dir.join(&target).join("scene.walls")).unwrap();
+        assert!(walls.contains(&format!("\"{expected}\"")), "{walls}");
+        for layer in map["layers"].as_array_mut().unwrap() {
+            layer["data"] = serde_json::json!([0, 0, 0, 0]);
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn tile_variants_preserve_subcell_position_height_and_stacked_layers() {
+    let dir = scratch("variants");
+    fs::create_dir(dir.join("models")).unwrap();
+    write(
+        &dir.join("models/thing.model"),
+        &MODEL.replace("(1, 1", "(1.7, 1"),
+    );
+    let places = [
+        "place thing at (-1.2500, 0.5000, 3) rot 0;",
+        "place thing at (-1.2500, 0.5000, 5) rot 0;",
+        // 2.3 + 1.7 is exactly on the next cell boundary.
+        "place thing at (2.3000, 1, 0) rot 0;",
+    ];
+    write(
+        &dir.join("room.scene"),
+        &format!(
+            "version 1; include \"models/thing.model\"; render iso; scale 8; {}",
+            places.join(" ")
+        ),
+    );
+    for mode in ["tiles", "objects"] {
+        let mut export = binary();
+        export
+            .current_dir(&dir)
+            .args(["tiled", "room.scene", "-o", mode]);
+        if mode == "tiles" {
+            export.arg("--tile-layer");
+        }
+        let result = export.output().unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let target = format!("from-{mode}");
+        let result = binary()
+            .current_dir(&dir)
+            .args([
+                "import-tiled",
+                &format!("{mode}/scene.tmj"),
+                "--models",
+                "models",
+                "-o",
+                &target,
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let source = fs::read_to_string(dir.join(&target).join("scene.scene")).unwrap();
+        assert_eq!(source.matches("place ").count(), 3);
+        for place in places {
+            assert!(source.contains(place), "{source}");
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn incomplete_or_flipped_tiles_are_not_silently_discarded() {
+    let dir = scratch("invalid-tiles");
+    for (data, error) in [
+        ("[1]", "complete JSON tile array"),
+        ("[1, 2147483649]", "flipped"),
+    ] {
+        let map = format!(
+            r#"{{
+            "type":"map","orientation":"isometric","width":2,"height":1,"tileheight":16,
+            "tilesets":[{{"firstgid":1,"tiles":[{{"id":0,"properties":[{{"name":"model","value":"thing"}}]}}]}}],
+            "layers":[{{"type":"tilelayer","name":"objects","data":{data}}}]
+        }}"#
+        );
+        write(&dir.join("bad.tmj"), &map);
+        let result = binary()
+            .current_dir(&dir)
+            .args(["import-tiled", "bad.tmj"])
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains(error));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

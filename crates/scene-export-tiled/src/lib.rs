@@ -102,6 +102,77 @@ struct SpriteEntry {
     bottom_px: [f64; 2],
 }
 
+/// Tile layers store only a GID per cell. Keep a distinct ID for each
+/// subcell offset and elevation, reusing the rendered sprite.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct TileKey {
+    sprite: usize,
+    origin: [u64; 3],
+}
+
+impl SpriteEntry {
+    fn anchor_cell(&self, at: [f64; 3], axis: usize) -> f64 {
+        // Use the full coordinate for both the tile ID and layer index.
+        // Subtracting floor(at) first can round a boundary into the previous cell.
+        (at[axis] + self.bottom_world[axis] - 1.0).floor()
+    }
+}
+
+impl TileKey {
+    fn new(index: usize, entry: &SpriteEntry, at: [f64; 3]) -> Self {
+        let offset = |axis| at[axis] - entry.anchor_cell(at, axis);
+        Self {
+            sprite: index,
+            origin: [offset(0), offset(1), at[2]].map(|v| (v + 0.0).to_bits()),
+        }
+    }
+}
+
+/// Pack a single row when it fits. For larger sets, choose the widest
+/// grid that fits both the side limit and the area budget.
+fn atlas_grid(count: u32, w: u32, h: u32) -> Result<(u32, u32), Diagnostic> {
+    let side = scene_backend_iso::MAX_OUTPUT_SIDE as u32;
+    for columns in (1..=count.min(side / w)).rev() {
+        let rows = count.div_ceil(columns);
+        if rows > side / h {
+            break;
+        }
+        if u64::from(columns * w) * u64::from(rows * h)
+            <= scene_backend_iso::MAX_OUTPUT_PIXELS as u64
+        {
+            return Ok((columns, rows));
+        }
+    }
+    Err(error(
+        "E0602",
+        "object atlas is too large; lower the scale or use fewer tile variants",
+    ))
+}
+
+/// A room shell or a platform may reach the front of the map even though
+/// every item stands on it. Its near corner is a poor sorting key.
+fn platform_index(items: &[scene_core::Instance]) -> Option<usize> {
+    let area = |item: &scene_core::Instance| item.object.width * item.object.depth;
+    let (index, base) = items
+        .iter()
+        .enumerate()
+        .max_by(|(_, a), (_, b)| area(a).total_cmp(&area(b)))?;
+    if !items
+        .iter()
+        .any(|item| item.at[2] > base.at[2] && area(item) < area(base))
+    {
+        return None;
+    }
+    let [x, y, right, bottom] = Footprint::of(base).area;
+    items
+        .iter()
+        .all(|item| {
+            let [u, v, z] = item.at;
+            (x..right).contains(&u) && (y..bottom).contains(&v) && z >= base.at[2]
+        })
+        .then_some(index)
+}
+
 /// Export a scene to `out_dir`.
 ///
 /// The result is an isometric Tiled map (`scene.tmj`), the floor tileset, a
@@ -158,6 +229,39 @@ pub fn export_with(
             format!("Tiled export needs an iso scene, got {:?}", scene.render),
         ));
     }
+    let wall_columns = walls.map_or(0.0, |layout| f64::from(layout.columns));
+    let wall_rows = walls.map_or(0.0, |layout| f64::from(layout.rows));
+    let mut min_x = scene.bounds.min[0].floor().min(0.0) as i64;
+    let mut min_y = scene.bounds.min[1].floor().min(0.0) as i64;
+    let mut max_x = scene.bounds.max[0].ceil().max(wall_columns);
+    let mut max_y = scene.bounds.max[1].ceil().max(wall_rows);
+    // An explicit `canvas` also fixes the map rectangle, so the cell grid stays
+    // stable when objects move around inside it.
+    if let Some(canvas) = scene.canvas {
+        max_x = max_x.max(canvas[0].ceil());
+        max_y = max_y.max(canvas[1].ceil());
+    }
+    let platform = platform_index(&scene.instances);
+    // A finite isometric map clips everything above its back vertex when
+    // rasterized. Extending both axes by one cell buys one tile of height.
+    let mut padding = 0;
+    if platform.is_some() && walls.is_none() && scene.canvas.is_none() {
+        let pad = scene.bounds.max[2].ceil().max(0.0) + 1.0;
+        if (max_x - min_x as f64 + pad) * (max_y - min_y as f64 + pad) <= MAX_MAP_CELLS as f64 {
+            padding = pad as u32;
+            min_x -= i64::from(padding);
+            min_y -= i64::from(padding);
+        }
+    }
+    let width = ((max_x as i64) - min_x).max(1) as u32;
+    let height = ((max_y as i64) - min_y).max(1) as u32;
+    if u64::from(width) * u64::from(height) > MAX_MAP_CELLS {
+        return Err(error(
+            "E0602",
+            format!("Tiled map {width}x{height} is too large"),
+        ));
+    }
+
     // Cheap and bounded: check it before rendering any sprite.
     let collisions = collision::find(&scene.instances, walls)?;
     fs::create_dir_all(out_dir).map_err(|cause| {
@@ -321,21 +425,46 @@ pub fn export_with(
     let floor_path = out_dir.join("floor_tile.png");
     write_png(&floor, &floor_path).map_err(|message| error("E0603", message))?;
 
+    let mut tiles = Vec::new();
+    let mut tile_ids = BTreeMap::new();
+    if objects_as_tiles {
+        for instance in &scene.instances {
+            let i = *key_index
+                .get(&SpriteKey::of(instance))
+                .ok_or_else(|| error("E0602", "internal sprite index failed"))?;
+            let tile = TileKey::new(i, &sprites[i], instance.at);
+            tile_ids.entry(tile).or_insert_with(|| {
+                tiles.push(tile);
+                1 + tiles.len() as u32
+            });
+        }
+    } else {
+        tiles.extend(
+            sprites
+                .iter()
+                .enumerate()
+                .map(|(i, entry)| TileKey::new(i, entry, [0.0; 3])),
+        );
+    }
+    let (columns, rows) = if has_objects {
+        atlas_grid(tiles.len() as u32, canvas_w, canvas_h)?
+    } else {
+        (1, 0)
+    };
+
     if has_objects {
         let mut atlas = Image {
-            width: canvas_w
-                .checked_mul(sprites.len() as u32)
-                .ok_or_else(|| error("E0602", "object atlas is too large"))?,
-            height: canvas_h,
-            rgba: vec![0; (canvas_w as usize) * (canvas_h as usize) * sprites.len() * 4],
+            width: columns * canvas_w,
+            height: rows * canvas_h,
+            rgba: vec![0; (columns * canvas_w * rows * canvas_h) as usize * 4],
         };
-        for (index, (entry, (offset_x, offset_y))) in sprites.iter().zip(offsets.iter()).enumerate()
-        {
+        for (index, tile) in tiles.iter().enumerate() {
+            let (offset_x, offset_y) = offsets[tile.sprite];
             blit(
                 &mut atlas,
-                &entry.sprite.image,
-                *offset_x + index as u32 * canvas_w,
-                *offset_y,
+                &sprites[tile.sprite].sprite.image,
+                offset_x + (index as u32 % columns) * canvas_w,
+                offset_y + (index as u32 / columns) * canvas_h,
             );
         }
         let path = out_dir.join("objects.png");
@@ -369,10 +498,12 @@ pub fn export_with(
     write_json(&floor_ts_path, &floor_ts)?;
 
     let object_ts_path = if has_objects {
-        let object_tiles: Vec<Value> = sprites
+        let object_tiles: Vec<Value> = tiles
             .iter()
             .enumerate()
-            .map(|(index, key)| {
+            .map(|(index, tile)| {
+                let key = &sprites[tile.sprite];
+                let [x, y, z] = tile.origin.map(f64::from_bits);
                 json!({
                     "id": index,
                     "type": key.key.name,
@@ -383,9 +514,10 @@ pub fn export_with(
                         // the tile's cell, so `import-tiled` can undo the cell
                         // snap that a tile layer applies to the sprite.
                         {"name": "origin_x", "type": "float",
-                         "value": 0.0 - (key.bottom_world[0] - 1.0).floor()},
+                         "value": x},
                         {"name": "origin_y", "type": "float",
-                         "value": 0.0 - (key.bottom_world[1] - 1.0).floor()},
+                         "value": y},
+                        {"name": "z", "type": "float", "value": z},
                         {"name": "walkable", "type": "bool", "value": false},
                         {"name": "collides", "type": "bool", "value": true}
                     ]
@@ -399,11 +531,11 @@ pub fn export_with(
             "tiledversion": "1.12.2",
             "tilewidth": canvas_w,
             "tileheight": canvas_h,
-            "tilecount": sprites.len(),
-            "columns": sprites.len(),
+            "tilecount": tiles.len(),
+            "columns": columns,
             "image": "objects.png",
-            "imagewidth": canvas_w * sprites.len() as u32,
-            "imageheight": canvas_h,
+            "imagewidth": canvas_w * columns,
+            "imageheight": canvas_h * rows,
             "margin": 0,
             "spacing": 0,
             "tileoffset": if objects_as_tiles {
@@ -420,36 +552,33 @@ pub fn export_with(
         None
     };
 
-    let wall_columns = walls.map_or(0.0, |layout| f64::from(layout.columns));
-    let wall_rows = walls.map_or(0.0, |layout| f64::from(layout.rows));
-    let min_x = scene.bounds.min[0].floor().min(0.0) as i64;
-    let min_y = scene.bounds.min[1].floor().min(0.0) as i64;
-    let mut max_x = scene.bounds.max[0].ceil().max(wall_columns);
-    let mut max_y = scene.bounds.max[1].ceil().max(wall_rows);
-    // An explicit `canvas` also fixes the map rectangle, so the cell grid stays
-    // stable when objects move around inside it.
-    if let Some(canvas) = scene.canvas {
-        max_x = max_x.max(canvas[0].ceil());
-        max_y = max_y.max(canvas[1].ceil());
+    let mut floor_data = vec![1_u32; (width * height) as usize];
+    if padding > 0 {
+        for (y, row) in floor_data.chunks_exact_mut(width as usize).enumerate() {
+            if y < padding as usize {
+                row.fill(0);
+            } else {
+                row[..padding as usize].fill(0);
+            }
+        }
     }
-    let width = ((max_x as i64) - min_x).max(1) as u32;
-    let height = ((max_y as i64) - min_y).max(1) as u32;
-    if u64::from(width) * u64::from(height) > MAX_MAP_CELLS {
-        return Err(error(
-            "E0602",
-            format!("Tiled map {width}x{height} is too large"),
-        ));
-    }
-
-    let floor_data = vec![1_u32; (width * height) as usize];
-    let wall_first_gid = 2 + sprites.len() as u32;
+    let wall_first_gid = 2 + tiles.len() as u32;
     let mut ordered: Vec<&scene_core::Instance> = scene.instances.iter().collect();
-    ordered.sort_by(|a, b| {
-        let left = a.at[0] + a.object.width + a.at[1] + a.object.depth + a.at[2];
-        let right = b.at[0] + b.object.width + b.at[1] + b.object.depth + b.at[2];
-        left.total_cmp(&right)
-    });
-
+    let base = platform.map(|index| ordered.remove(index));
+    // On a platform, a wide bench can reach further than a stool in front
+    // of it. Sort by the footprint center for this kind of interior.
+    let extent = if base.is_some() { 0.5 } else { 1.0 };
+    let depth = |item: &scene_core::Instance| {
+        item.at[0]
+            + extent * item.object.width
+            + item.at[1]
+            + extent * item.object.depth
+            + item.at[2]
+    };
+    ordered.sort_by(|a, b| depth(a).total_cmp(&depth(b)));
+    if let Some(base) = base {
+        ordered.insert(0, base);
+    }
     let mut objects = Vec::with_capacity(ordered.len());
     let mut footprints = Vec::with_capacity(ordered.len());
     let mut tile_cells = Vec::new();
@@ -468,12 +597,21 @@ pub fn export_with(
         if objects_as_tiles {
             // The sprite's base is the footprint corner; the cell that owns that
             // corner is the one whose bottom vertex it is.
-            let cell_x = (bottom_world[0] - 1.0).floor() as i64 - min_x;
-            let cell_y = (bottom_world[1] - 1.0).floor() as i64 - min_y;
+            let cell_x = entry.anchor_cell(instance.at, 0) as i64 - min_x;
+            let cell_y = entry.anchor_cell(instance.at, 1) as i64 - min_y;
             if cell_x >= 0 && cell_y >= 0 && cell_x < i64::from(width) && cell_y < i64::from(height)
             {
                 let at = (cell_y as usize) * (width as usize) + cell_x as usize;
-                tile_cells.push((at, 2 + sprite_index as u32));
+                let key = TileKey::new(sprite_index, entry, instance.at);
+                let gid = tile_ids
+                    .get(&key)
+                    .ok_or_else(|| error("E0602", "internal tile index failed"))?;
+                tile_cells.push((at, *gid));
+            } else {
+                return Err(error(
+                    "E0602",
+                    "tile anchor outside the map; use an object layer",
+                ));
             }
         }
         // Tiled stores isometric object positions unprojected: both axes count
@@ -537,7 +675,22 @@ pub fn export_with(
     }
 
     let object_tile_layers = if objects_as_tiles {
-        stack_tiles(&tile_cells, (width as usize) * (height as usize))?
+        let cells = (width as usize) * (height as usize);
+        if let (Some(_), Some((&(cell, gid), rest))) = (platform, tile_cells.split_first()) {
+            let mut layers = stack_tiles(rest, cells)?;
+            if layers.len() == MAX_OBJECT_TILE_LAYERS {
+                return Err(error(
+                    "E0602",
+                    "too many tile layers above the platform; use an object layer",
+                ));
+            }
+            let mut ground = vec![0; cells];
+            ground[cell] = gid;
+            layers.insert(0, ground);
+            layers
+        } else {
+            stack_tiles(&tile_cells, cells)?
+        }
     } else {
         Vec::new()
     };
@@ -579,7 +732,11 @@ pub fn export_with(
             wall_layer("walls-front", |cell| cell.front),
         ),
     };
-    let mut layers = vec![tile_layer("floor", floor_data)];
+    let mut ground = tile_layer("floor", floor_data);
+    if platform.is_some() && scene.floor.is_none() && walls.is_none() && scene.canvas.is_none() {
+        ground["visible"] = json!(false);
+    }
+    let mut layers = vec![ground];
     // Contact shadows lie on the floor, under every wall layer and object.
     layers.extend(walls.map(|layout| {
         tile_layer(
@@ -640,6 +797,10 @@ pub fn export_with(
                "value": format!("{} {}", scene.sun[0], scene.sun[1])}),
         json!({"name": "iso_ambient", "type": "float", "value": scene.ambient}),
     ];
+    if min_x != 0 || min_y != 0 {
+        properties.push(json!({"name":"iso_origin_x","type":"int","value":min_x}));
+        properties.push(json!({"name":"iso_origin_y","type":"int","value":min_y}));
+    }
     if let Some([width, depth, height]) = scene.canvas {
         properties.push(json!({
             "name": "iso_canvas", "type": "string",

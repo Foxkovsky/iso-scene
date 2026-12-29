@@ -17,6 +17,7 @@ scene-render = { path = "../scene-render" }
 scene-syntax = { path = "../scene-syntax" }
 scene-walls = { path = "../scene-walls" }
 serde_json = "1"
+toml = "0.8"
 
 [dev-dependencies]
 criterion = { version = "0.7", default-features = false }

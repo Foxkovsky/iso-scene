@@ -1143,7 +1143,7 @@ fn render_prepared(
         ambient: scene.ambient,
     }
     .sun_direction();
-    let shadow_strength = scene.shadow.strength.clamp(0.0, 1.0);
+    let shadow_strength = scene.shadow.strength;
     let pixels: Vec<[f32; 4]> = (0..width * height)
         .into_par_iter()
         .map(|index| {
@@ -1397,7 +1397,10 @@ fn sample_decal(image: &Image, uv: [f64; 2]) -> ([f32; 3], f32) {
     let y1 = (y0 + 1).min(height - 1);
     let tx = x - f64::from(x0);
     let ty = y - f64::from(y0);
-    let mut rgba = [[0.0_f32; 4]; 4];
+    // Interpolate premultiplied linear colour. Fully transparent texels may
+    // have arbitrary RGB, so they must not tint the edge of a decal.
+    let mut color = [0.0_f32; 3];
+    let mut alpha = 0.0_f32;
     for (index, (px, py)) in [(x0, y0), (x1, y0), (x0, y1), (x1, y1)]
         .into_iter()
         .enumerate()
@@ -1405,30 +1408,19 @@ fn sample_decal(image: &Image, uv: [f64; 2]) -> ([f32; 3], f32) {
         let pixel = image.pixel(px, py);
         let weight_x = if index % 2 == 0 { 1.0 - tx } else { tx };
         let weight_y = if index < 2 { 1.0 - ty } else { ty };
-        let weight = weight_x * weight_y;
-        let linear = srgb_to_linear([pixel[0], pixel[1], pixel[2]]);
-        rgba[index] = [
-            linear[0] as f32,
-            linear[1] as f32,
-            linear[2] as f32,
-            f32::from(pixel[3]) / 255.0,
-        ];
-        for value in &mut rgba[index] {
-            *value *= weight as f32;
+        let weight = (weight_x * weight_y) as f32 * (f32::from(pixel[3]) / 255.0);
+        if weight == 0.0 {
+            continue;
         }
+        let linear = srgb_to_linear([pixel[0], pixel[1], pixel[2]]);
+        for (sum, channel) in color.iter_mut().zip(linear) {
+            *sum += channel as f32 * weight;
+        }
+        alpha += weight;
     }
-    let mut color = [0.0_f32; 3];
-    let mut alpha = 0.0_f32;
-    for sample in rgba {
-        color[0] += sample[0];
-        color[1] += sample[1];
-        color[2] += sample[2];
-        alpha += sample[3];
-    }
-    if alpha > 1e-6 {
-        color[0] /= alpha;
-        color[1] /= alpha;
-        color[2] /= alpha;
+    // Both shading paths consume straight RGB and apply coverage once.
+    if alpha > 0.0 {
+        color = color.map(|channel| channel / alpha);
     }
     (color, alpha.clamp(0.0, 1.0))
 }
@@ -1499,16 +1491,18 @@ fn shade(
     let sky_factor = SKY_FLOOR + (1.0 - SKY_FLOOR) * sky_visibility;
     let ao = contact * sky_factor;
     let ndl = (normal[0] * sun[0] + normal[1] * sun[1] + normal[2] * sun[2]).max(0.0);
-    let shadow = if ndl > 0.0 && shadow_strength > 0.0 {
-        sun_visibility(prepared, offset, sun, hash, surface.occluder)
+    let sunlight = if ndl > 0.0 && shadow_strength > 0.0 {
+        let visible = sun_visibility(prepared, offset, sun, hash, surface.occluder);
+        // Shadow opacity scales the blocked fraction of the sun disc.
+        (1.0 - (1.0 - visible) * shadow_strength).max(0.0)
     } else {
         1.0
     };
     let sky = SKY_BASE + SKY_ANGLE * (0.5 + 0.5 * normal[2]);
     let mut light = [0.0; 3];
     for channel in 0..3 {
-        light[channel] = SKY_TINT[channel] * sky * ao
-            + SUN_TINT[channel] * SUN_STRENGTH * ndl * shadow * shadow_strength;
+        light[channel] =
+            SKY_TINT[channel] * sky * ao + SUN_TINT[channel] * SUN_STRENGTH * ndl * sunlight;
     }
     [
         (linear[0] * light[0] * EXPOSURE).clamp(0.0, 1.0) as f32,
@@ -1817,6 +1811,58 @@ mod tests {
         let program = scene_syntax::parse(source).expect("parses");
         let here = Path::new(".");
         scene_core::compile_scene(&program, here, here).expect("compiles")
+    }
+
+    #[test]
+    fn decal_filtering_preserves_partial_opacity_and_ignores_transparent_rgb() {
+        // A translucent red texel next to a fully transparent blue one.
+        let image = Image {
+            width: 2,
+            height: 1,
+            rgba: vec![180, 0, 0, 128, 0, 0, 255, 0],
+        };
+        for (u, coverage) in [(0.0, 128.0), (0.5, 64.0)] {
+            let (rgb, alpha) = sample_decal(&image, [u, 0.5]);
+            assert!((alpha - coverage / 255.0).abs() < 1e-6);
+            assert_eq!(rgb.map(linear_to_srgb), [180, 0, 0]);
+        }
+    }
+
+    #[test]
+    fn shadow_strength_only_changes_occluded_direct_light() {
+        let scene = compile(
+            "version 1; object block (2,2) { box at (0,0,0) size (2,2,3) material wood; }
+             render iso; scale 4; canvas (8,8,4); sun (180,45); place block at (2,3,0);",
+        );
+        let options = MaquetteOptions { supersample: 1 };
+        let pixel_art = |scene: &SceneGraph, options| {
+            crate::render_pixel_art(scene, options, crate::PixelPalette::Classic)
+        };
+        for render in [render_maquette, render_loft, pixel_art] {
+            let draw = |floor, strength| {
+                let mut graph = scene.clone();
+                if floor {
+                    graph.floor = Some("wood".to_owned());
+                }
+                graph.shadow.strength = strength;
+                render(&graph, options).unwrap().rgba
+            };
+            // An isolated box cannot cast a shadow on itself.
+            let unobstructed = draw(false, 1.0);
+            assert!(
+                draw(false, 0.0) == unobstructed,
+                "disabling shadows must keep direct light"
+            );
+            assert!(
+                draw(false, 4.0) == unobstructed,
+                "strong shadows must not brighten the sun"
+            );
+            // With a floor the same box blocks light on one side.
+            assert!(
+                draw(true, 0.0) != draw(true, 1.0),
+                "the box must cast a shadow"
+            );
+        }
     }
 
     #[test]

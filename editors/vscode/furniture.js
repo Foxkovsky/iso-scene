@@ -23,6 +23,22 @@ function modelScale(file) {
     return scale ? ['--scale', scale[1]] : [];
 }
 
+// Keep discovery consistent with the Tiled importer. Never follow links
+// into an unrelated project or index generated models as library entries.
+function* modelFiles(root, relative = '') {
+    let entries;
+    try {
+        entries = fs.readdirSync(path.join(root, relative), { withFileTypes: true });
+    } catch { return; }
+    for (const entry of entries) {
+        const name = entry.name;
+        if (name.startsWith('.') || ['old', 'out', 'target', 'node_modules'].includes(name)) continue;
+        const item = relative ? relative + '/' + name : name;
+        if (entry.isFile() && name.endsWith('.model')) yield item;
+        if (entry.isDirectory()) yield* modelFiles(root, item);
+    }
+}
+
 function library(file, folders) {
     const roots = folders.map(f => f.uri.fsPath);
     for (let dir = path.dirname(file); ; dir = path.dirname(dir)) {
@@ -32,14 +48,7 @@ function library(file, folders) {
     for (const root of roots) {
         const dir = path.basename(root) === 'objects' ? root : path.join(root, 'objects');
         if (!fs.existsSync(path.join(dir, 'shared', 'character.model'))) continue;
-        const entries = [];
-        for (const room of fs.readdirSync(dir, { withFileTypes: true })) {
-            if (!room.isDirectory()) continue;
-            for (const name of fs.readdirSync(path.join(dir, room.name))) {
-                if (name.endsWith('.model')) entries.push(room.name + '/' + name);
-            }
-        }
-        return { dir, entries: entries.sort() };
+        return { dir, entries: [...modelFiles(dir)].sort() };
     }
     return { entries: [] };
 }
@@ -54,7 +63,7 @@ async function sheet(run, source, base, dir, scaleArgs) {
     return { manifest, inspection, images };
 }
 
-module.exports = { isOrtho, modelScale, library, sheet };
+module.exports = { isOrtho, modelScale, modelFiles, library, sheet };
 
 // Drafts are scoped to one preview document. The compiler resolves aliases
 // and parses TOML; only the host keeps editable paths and original snapshots.

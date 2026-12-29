@@ -68,7 +68,7 @@ struct View<'a> {
     scale: f64,
     density: f64,
     sun: [f64; 3],
-    strength: f64,
+    shadow_opacity: f64,
     ambient: f64,
 }
 
@@ -205,19 +205,19 @@ impl View<'_> {
         let n = surface.normal;
         let p = std::array::from_fn(|k| world[k] + 0.02 * n[k]);
         let diffuse = n[0] * self.sun[0] + n[1] * self.sun[1] + n[2] * self.sun[2];
-        let direct = if diffuse > 0.0
-            && self.strength > 0.0
-            && !self.scene.bvh.occluded(
+        let mut direct = diffuse.max(0.0).sqrt();
+        if direct > 0.0
+            && self.shadow_opacity > 0.0
+            && self.scene.bvh.occluded(
                 &self.scene.occluders,
                 p,
                 self.sun,
                 1_000.0,
                 surface.occluder,
-            ) {
-            self.strength * diffuse.sqrt()
-        } else {
-            0.0
-        };
+            )
+        {
+            direct *= 1.0 - self.shadow_opacity;
+        }
         // A fixed hemisphere per face prevents salt-and-pepper noise on flat walls.
         let contact = ambient_occlusion(self.scene, p, n, 0.37, surface.occluder, 10.0, 0.48);
         let fill = 0.72 + 0.23 * n[2] + 0.10 * n[1] - 0.055 * n[0] + self.ambient;
@@ -288,7 +288,7 @@ pub(super) fn paint(
             ambient: scene.ambient,
         }
         .sun_direction(),
-        strength: scene.shadow.strength.clamp(0.0, 1.5),
+        shadow_opacity: scene.shadow.strength.clamp(0.0, 1.0),
         ambient: (scene.ambient - 0.35) * 0.46,
     };
     let mut rgba = vec![0; 4 * count];

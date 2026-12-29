@@ -60,7 +60,7 @@ const checks = {
     async 'hover explains a keyword from the spec'() {
         const document = await open('classroom.scene');
         const result = await vscode.commands.executeCommand(
-            'vscode.executeHoverProvider', document.uri, position(document, 'scale 32', 1));
+            'vscode.executeHoverProvider', document.uri, position(document, 'scale ', 1));
         assert.match(hoverText(result), /1\.\.256/);
     },
 
@@ -170,6 +170,29 @@ const checks = {
             }, 30000);
         }
         assert.deepStrictEqual(vscode.languages.getDiagnostics(document.uri), []);
+    },
+
+    async 'export uses editable Tiled objects by default'() {
+        const map = JSON.parse(Buffer.from(await vscode.workspace.fs.readFile(file('out/classroom-tiled/scene.tmj'))).toString());
+        const layer = map.layers.find(item => item.name === 'objects');
+        assert.strictEqual(layer.type, 'objectgroup');
+        assert.strictEqual(layer.objects.length, 40);
+    },
+
+    async 'Tiled import finds declarations next to the build directory'() {
+        const map = file('out/classroom-tiled/scene.tmj');
+        await vscode.commands.executeCommand('isoScene.importTiled', map);
+        const doc = vscode.window.activeTextEditor.document;
+        assert.strictEqual(path.basename(doc.uri.fsPath), 'scene.scene');
+        assert.strictEqual(doc.getText().split('\n').filter(line => line.startsWith('place ')).length, 40);
+    },
+
+    async 'a top view builds without a Tiled error'() {
+        const doc = await open('classroom_top.scene');
+        await vscode.commands.executeCommand('isoScene.build');
+        assert.ok((await vscode.workspace.fs.stat(file('out/classroom_top.png'))).size > 0);
+        await assert.rejects(async () => vscode.workspace.fs.stat(file('out/classroom_top-tiled/scene.tmj')));
+        assert.deepStrictEqual(vscode.languages.getDiagnostics(doc.uri), []);
     },
 
     async 'the preview opens without adding problems'() {

@@ -56,6 +56,49 @@ fn several_rotations_write_one_png_per_angle() {
 }
 
 #[test]
+fn rotated_relighting_passes_coexist_with_the_lit_views() {
+    let dir = scratch("rotated-passes");
+    fs::write(
+        dir.join("box.scene"),
+        "version 1; object block (2,1) { box at (0,0,0) size (2,1,1); }
+         render iso; scale 8; place block at (0,0,0);",
+    )
+    .unwrap();
+    let render = |angles: &str, pass: &str, output: &[&str]| {
+        let run = binary()
+            .current_dir(&dir)
+            .args(["render", "box.scene", "--rotate", angles, "--pass", pass])
+            .args(output)
+            .output()
+            .unwrap();
+        assert!(
+            run.status.success(),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+    };
+    for pass in ["lit", "albedo", "normal"] {
+        render("0,90", pass, &[]);
+    }
+    for angle in ["0", "90"] {
+        for (pass, suffix) in [
+            ("lit", "png"),
+            ("albedo", "albedo.png"),
+            ("normal", "normal.png"),
+        ] {
+            let single = format!("single-{angle}.{suffix}");
+            render(angle, pass, &["-o", &single]);
+            assert_eq!(
+                fs::read(dir.join(format!("out/box/box-{angle}.{suffix}"))).unwrap(),
+                fs::read(dir.join(single)).unwrap(),
+                "{angle}° {pass}"
+            );
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn duplicate_or_invalid_rotations_are_usage_errors() {
     let dir = scratch("invalid");
     fs::write(

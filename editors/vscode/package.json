@@ -8,7 +8,7 @@
     "type": "git",
     "url": "https://github.com/Foxkovsky/iso-scene"
   },
-  "version": "0.12.1",
+  "version": "0.13.0",
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -121,7 +121,12 @@
         "isoScene.models": {
           "type": "string",
           "default": "objects",
-          "description": "Папка с .model для импорта Tiled-карт: абсолютный путь или путь относительно рабочей папки."
+          "description": "Папка библиотеки моделей или исходный файл .scene для импорта Tiled-карт. Путь может быть абсолютным или относительно рабочей папки."
+        },
+        "isoScene.tiledTileLayer": {
+          "type": "boolean",
+          "default": false,
+          "description": "Экспортировать предметы в тайловые слои с привязкой к клеткам. По умолчанию используется слой объектов с точными координатами и высотой."
         },
         "isoScene.tiledLayers": {
           "type": "string",

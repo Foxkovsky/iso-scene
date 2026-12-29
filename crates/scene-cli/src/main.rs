@@ -81,7 +81,9 @@ pub(crate) fn print_help() {
         "                  --tile-layer puts objects in a tile layer instead of an object layer"
     );
     println!("  import-tiled <map>  turn a Tiled map back into a .scene + copied models");
-    println!("                  --models <dir> --layers objects[,walls...] --scale --cell");
+    println!(
+        "                  --models <dir|file.scene> --layers objects[,walls...] --scale --cell"
+    );
     println!("  animate <file>  render animations as sprite sheets, animated tiles and GIFs");
     println!("                  (--animation <name> for one, --mp4 for an ffmpeg video);");
     println!("                  --mp4-scale <k> --mp4-loops <n>; or turn one object:");

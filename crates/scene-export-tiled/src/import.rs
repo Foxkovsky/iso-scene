@@ -10,11 +10,13 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+mod models;
+
 /// What to restore from a Tiled map.
 pub struct ImportOptions {
     /// The `.tmj`/Tiled JSON map.
     pub map: PathBuf,
-    /// Directory the referenced `.model` files are copied from.
+    /// Model library or source `.scene` containing declarations and imports.
     pub models: Option<PathBuf>,
     /// Object/tile layers to import; `None` means `objects`.
     pub layers: Option<Vec<String>>,
@@ -67,6 +69,12 @@ pub fn import(options: &ImportOptions) -> Parsed<ImportReport> {
     let cell = options.cell;
     let output = options.output.clone();
     let name = options.name.clone();
+    if matches!(name.as_str(), "" | "." | "..")
+        || name.contains(['/', '\\', ':'])
+        || name.chars().any(char::is_control)
+    {
+        return Err(usage("--name must be a single file stem"));
+    }
     let mut notes = Vec::new();
 
     let source = read(&map_path)?;
@@ -84,25 +92,40 @@ pub fn import(options: &ImportOptions) -> Parsed<ImportReport> {
     }
     let tilesets = load_tilesets(&map, map_dir)?;
     let selected = layers.unwrap_or_else(|| vec!["objects".to_string()]);
-    let all = selected.iter().any(|layer| layer == "all");
+    let blocks = property(&map, "iso_units").and_then(Value::as_str) == Some("blocks");
+    let includes = |layer: &Value| {
+        let name = layer["name"].as_str().unwrap_or_default();
+        let overflow = blocks
+            && layer["type"] == "tilelayer"
+            && name
+                .strip_prefix("objects-")
+                .and_then(|n| n.parse::<usize>().ok())
+                .is_some_and(|n| (2..=super::MAX_OBJECT_TILE_LAYERS).contains(&n));
+        selected
+            .iter()
+            .any(|key| key == "all" || key == name || (overflow && key == "objects"))
+    };
+    let origin = map_origin(&map);
+    let width = map["width"].as_u64().unwrap_or(1);
+    let height = map["height"].as_u64().unwrap_or(1);
+    if width == 0 || height == 0 || width.saturating_mul(height) > super::MAX_MAP_CELLS {
+        return Err(usage("expected a finite map with 1..1000000 cells"));
+    }
+    let cells = (width * height) as usize;
+    let width = width as usize;
     let has_tile_models = map["layers"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|layer| layer["type"] == "tilelayer")
-        .filter(|layer| {
-            all || selected
-                .iter()
-                .any(|name| Some(name.as_str()) == layer["name"].as_str())
-        })
+        .filter(|layer| includes(layer))
         .filter_map(|layer| layer["data"].as_array())
         .flatten()
         .filter_map(Value::as_u64)
         .filter_map(|gid| tile_info(&tilesets, gid as u32))
-        .any(|(model, ..)| !model.is_empty());
+        .any(|tile| !tile.model.is_empty());
     // A map written by `iso-scene tiled` says so: its tiles reference models
     // in blocks, while a tileset from the university game uses pixel units.
-    let blocks = property(&map, "iso_units").and_then(Value::as_str) == Some("blocks");
     let map_scale = property(&map, "iso_scale")
         .and_then(Value::as_u64)
         .and_then(|value| u32::try_from(value).ok());
@@ -131,8 +154,7 @@ pub fn import(options: &ImportOptions) -> Parsed<ImportReport> {
     let mut used = BTreeSet::new();
     for layer in map["layers"].as_array().into_iter().flatten() {
         let kind = layer["type"].as_str().unwrap_or_default();
-        let layer_name = layer["name"].as_str().unwrap_or_default();
-        if !all && !selected.iter().any(|name| name == layer_name) {
+        if !includes(layer) {
             continue;
         }
         match kind {
@@ -144,13 +166,17 @@ pub fn import(options: &ImportOptions) -> Parsed<ImportReport> {
                     let Some((x, y, z)) = object_position(object, tile_height, cell) else {
                         continue;
                     };
+                    if let Some(gid) = object["gid"].as_u64() {
+                        check_transform(gid)?;
+                    }
+                    check_count(placements.len())?;
                     let rotation = object_rotation(object);
                     let turn = object_turn(object);
                     used.insert(model.clone());
                     placements.push(Placement {
                         model,
-                        x,
-                        y,
+                        x: x + f64::from(origin[0]) * cell,
+                        y: y + f64::from(origin[1]) * cell,
                         z,
                         rotation,
                         turn,
@@ -158,43 +184,38 @@ pub fn import(options: &ImportOptions) -> Parsed<ImportReport> {
                 }
             }
             "tilelayer" => {
-                let data = layer["data"].as_array().into_iter().flatten();
-                for (index, gid) in data.enumerate() {
-                    let Some(gid) = gid.as_u64() else {
+                let data = layer["data"]
+                    .as_array()
+                    .filter(|data| data.len() == cells)
+                    .ok_or_else(|| {
+                        usage("expected a complete JSON tile array for the Tiled layer")
+                    })?;
+                for (index, gid) in data.iter().enumerate() {
+                    let Some(gid) = gid.as_u64().filter(|id| *id != 0) else {
                         continue;
                     };
-                    if gid == 0 {
-                        continue;
-                    }
-                    let Some((model, rotation, turn, origin)) = tile_info(&tilesets, gid as u32)
-                    else {
+                    let Some(tile) = tile_info(&tilesets, gid as u32 & GID_MASK) else {
                         continue;
                     };
-                    let width = map["width"].as_u64().unwrap_or(1) as usize;
-                    let (cell_x, cell_y) = ((index % width) as f64, (index / width) as f64);
-                    let (x, y) = match origin {
-                        // The exporter stores the offset from the tile's cell
-                        // back to the placement's back corner.
-                        Some([origin_x, origin_y]) => {
-                            ((cell_x + origin_x) * cell, (cell_y + origin_y) * cell)
-                        }
-                        None => (cell_x * cell, cell_y * cell),
-                    };
-                    used.insert(model.clone());
+                    check_transform(gid)?;
+                    check_count(placements.len())?;
+                    let x = (index % width) as f64 + f64::from(origin[0]) + tile.offset[0];
+                    let y = (index / width) as f64 + f64::from(origin[1]) + tile.offset[1];
+                    used.insert(tile.model.clone());
                     placements.push(Placement {
-                        model,
-                        x,
-                        y,
-                        z: 0.0,
-                        rotation,
-                        turn,
+                        model: tile.model,
+                        x: x * cell,
+                        y: y * cell,
+                        z: tile.z,
+                        rotation: tile.rotation,
+                        turn: tile.turn,
                     });
                 }
             }
             _ => {}
         }
     }
-    let walls = collect_walls(&map, &tilesets);
+    let walls = collect_walls(&map, &tilesets)?;
     if walls.is_none() && has_wall_tiles(&map, &tilesets) {
         notes.push(
             "wall layers found, but their height could not be derived; no .walls written"
@@ -206,40 +227,32 @@ pub fn import(options: &ImportOptions) -> Parsed<ImportReport> {
             "no objects or tiles with a model on layers {selected:?}; pass --layers"
         )));
     }
-    let scene = render_scene(&name, &map_path, scale, &placements, &used, &settings);
+    let comment = map_path.replace(['\n', '\r'], " ");
+    let scene_path = output.join(format!("{name}.scene"));
+    let library = models::resolve(models.as_deref(), &used, &output, &scene_path)?;
+    let scene = render_scene(
+        &name,
+        &comment,
+        scale,
+        &placements,
+        &library.declarations,
+        &settings,
+    );
+    models::check_destination(&output, Path::new(&format!("{name}.scene")))?;
+    if walls.is_some() {
+        models::check_destination(&output, Path::new(&format!("{name}.walls")))?;
+    }
+    if let Some(root) = &library.root {
+        models::restore(root, &library.includes, &scene, &output)?;
+    }
     fs::create_dir_all(&output)
         .map_err(|error| usage(format!("cannot create `{}`: {error}", output.display())))?;
-    if !used.is_empty() {
-        let Some(models) = models.as_deref() else {
-            return Err(usage(
-                "`--models <dir>` is required: the scene needs the .model files",
-            ));
-        };
-        for model in &used {
-            let from = models.join(format!("{model}.model"));
-            if !from.is_file() {
-                return Err(usage(format!(
-                    "model `{model}` not found in `{}`",
-                    models.display()
-                )));
-            }
-            fs::copy(&from, output.join(format!("{model}.model"))).map_err(|error| {
-                usage(format!(
-                    "cannot copy `{}` to `{}`: {error}",
-                    from.display(),
-                    output.display()
-                ))
-            })?;
-        }
-        copy_assets(models, &output)?;
-    }
-    let scene_path = output.join(format!("{name}.scene"));
     fs::write(&scene_path, scene)
         .map_err(|error| usage(format!("cannot write `{}`: {error}", scene_path.display())))?;
     let walls_path = match &walls {
         Some(grid) => {
             let path = output.join(format!("{name}.walls"));
-            fs::write(&path, render_walls(&map_path, grid))
+            fs::write(&path, render_walls(&comment, grid))
                 .map_err(|error| usage(format!("cannot write `{}`: {error}", path.display())))?;
             Some(path)
         }
@@ -251,11 +264,32 @@ pub fn import(options: &ImportOptions) -> Parsed<ImportReport> {
         walls: walls_path,
         wall_height,
         placements: placements.len(),
-        models: used.len(),
+        models: library.includes.len(),
         scale,
         cell,
         notes,
     })
+}
+
+const GID_MASK: u32 = 0x0fff_ffff;
+
+fn check_transform(gid: u64) -> Parsed<()> {
+    if gid > u64::from(GID_MASK) {
+        return Err(usage(
+            "cannot import flipped or transformed Tiled sprites; remove tile flips first",
+        ));
+    }
+    Ok(())
+}
+
+fn check_count(count: usize) -> Parsed<()> {
+    if count >= scene_core::MAX_INSTANCES {
+        return Err(usage(format!(
+            "more than {} placements",
+            scene_core::MAX_INSTANCES
+        )));
+    }
+    Ok(())
 }
 
 fn load_tilesets(map: &Value, map_dir: &Path) -> Parsed<Vec<(u32, Value)>> {
@@ -296,7 +330,24 @@ fn tile_json(tilesets: &[(u32, Value)], gid: u32) -> Option<&Value> {
         .find(|tile| tile["id"].as_u64() == Some(u64::from(tile_id)))
 }
 
-fn tile_info(tilesets: &[(u32, Value)], gid: u32) -> Option<(String, u16, f64, Option<[f64; 2]>)> {
+fn map_origin(map: &Value) -> [i32; 2] {
+    ["iso_origin_x", "iso_origin_y"].map(|name| {
+        property(map, name)
+            .and_then(Value::as_i64)
+            .and_then(|v| i32::try_from(v).ok())
+            .unwrap_or_default()
+    })
+}
+
+struct TileInfo {
+    model: String,
+    rotation: u16,
+    turn: f64,
+    offset: [f64; 2],
+    z: f64,
+}
+
+fn tile_info(tilesets: &[(u32, Value)], gid: u32) -> Option<TileInfo> {
     let tile = tile_json(tilesets, gid)?;
     // An object tile names its model explicitly (the university game) or
     // carries the cell origin that `iso-scene tiled` writes. Floor, shadow and
@@ -321,7 +372,15 @@ fn tile_info(tilesets: &[(u32, Value)], gid: u32) -> Option<(String, u16, f64, O
         (Some(x), Some(y)) => Some([x, y]),
         _ => None,
     };
-    Some((model, rotation, turn, origin))
+    Some(TileInfo {
+        model,
+        rotation,
+        turn,
+        offset: origin.unwrap_or_default(),
+        z: property(tile, "z")
+            .and_then(Value::as_f64)
+            .unwrap_or_default(),
+    })
 }
 
 /// Wall cells rebuilt from the wall layers of a Tiled map.
@@ -367,92 +426,102 @@ fn has_wall_tiles(map: &Value, tilesets: &[(u32, Value)]) -> bool {
         .any(|gid| tile_json(tilesets, gid as u32).is_some_and(is_wall_tile))
 }
 
-/// Rebuild the wall grid from `walls`, `walls-back` and `walls-front` layers.
-///
-/// The map stores the cells and the tile height but not the original material
-/// or which gap was a door and which a window; those stay in the header of the
-/// generated `.walls` file as a note.
-fn collect_walls(map: &Value, tilesets: &[(u32, Value)]) -> Option<WallGrid> {
-    if let Some(text) = property(map, "iso_walls_layout").and_then(Value::as_str) {
-        if let Some(grid) = property(map, "iso_walls_height")
-            .and_then(Value::as_u64)
-            .and_then(|height| u32::try_from(height).ok())
-            .filter(|height| *height >= 1)
-            .and_then(|height| layout_grid(text, height))
-        {
-            return Some(grid);
-        }
-    }
-    let columns = u32::try_from(map["width"].as_u64()?).ok()?;
-    let rows = u32::try_from(map["height"].as_u64()?).ok()?;
-    if columns == 0 || rows == 0 {
-        return None;
-    }
-    let map_height = map["tileheight"].as_f64()?;
-    let mut cells = vec![false; (columns as usize).checked_mul(rows as usize)?];
-    let mut height = None;
+/// Live wall layers are authoritative. Only D and W cannot be recovered
+/// from the GIDs, so carry those over where the user left an empty cell.
+fn collect_walls(map: &Value, tilesets: &[(u32, Value)]) -> Parsed<Option<WallGrid>> {
+    let saved = property(map, "iso_walls_layout")
+        .and_then(Value::as_str)
+        .and_then(|text| {
+            let h = property(map, "iso_walls_height")?.as_u64()?;
+            layout_grid(text, u32::try_from(h).ok().filter(|v| *v > 0)?)
+        });
+    let columns = map["width"].as_u64().unwrap_or(1) as usize;
+    let rows = map["height"].as_u64().unwrap_or(1) as usize;
+    let [ox, oy] = map_origin(map);
+    let mut height = saved.as_ref().map(|grid| grid.height);
+    let mut live = false;
+    let mut cells = Vec::new();
+    let mut w = saved
+        .as_ref()
+        .and_then(|g| g.layout.first())
+        .map_or(0, String::len)
+        .min(columns);
+    let mut h = saved.as_ref().map_or(0, |g| g.layout.len()).min(rows);
     for layer in map["layers"].as_array().into_iter().flatten() {
         let name = layer["name"].as_str().unwrap_or_default();
         if layer["type"] != "tilelayer" || !WALL_LAYERS.contains(&name) {
             continue;
         }
-        let Some(data) = layer["data"].as_array() else {
-            continue;
-        };
+        let data = layer["data"]
+            .as_array()
+            .filter(|data| data.len() == columns * rows)
+            .ok_or_else(|| usage("expected a complete JSON tile array for the wall layer"))?;
+        live = true;
         for (index, gid) in data.iter().enumerate() {
-            let Some(gid) = gid.as_u64() else {
+            let gid = gid.as_u64().unwrap_or(0) as u32 & GID_MASK;
+            if gid == 0 || !tile_json(tilesets, gid).is_some_and(is_wall_tile) {
                 continue;
+            }
+            let x = (index % columns).checked_add_signed(ox as isize);
+            let y = (index / columns).checked_add_signed(oy as isize);
+            let (Some(x), Some(y)) = (x, y) else {
+                return Err(usage("a wall outside the .walls grid cannot be imported"));
             };
-            if gid == 0 {
-                continue;
-            }
-            let Some(tile) = tile_json(tilesets, gid as u32) else {
-                continue;
-            };
-            if !is_wall_tile(tile) {
-                continue;
-            }
-            let x = index % columns as usize;
-            let y = index / columns as usize;
-            if x >= columns as usize || y >= rows as usize {
-                continue;
-            }
-            cells[y * columns as usize + x] = true;
+            cells.push((x, y));
+            w = w.max(x + 1);
+            h = h.max(y + 1);
             if height.is_none() {
-                // The wall tileset is one height unit taller than the wall.
-                height = Some(wall_height(tilesets, gid as u32, map_height));
+                height = wall_height(tilesets, gid, map["tileheight"].as_f64().unwrap_or(32.0));
             }
         }
     }
-    if !cells.iter().any(|&wall| wall) {
-        return None;
+    if !live {
+        return Ok(saved);
     }
-    // A `.walls` height is at least 1; the wall tileset image is the only
-    // size limit, checked when it is rendered.
-    let height = height.flatten()?;
-    let layout: Vec<String> = (0..rows)
-        .map(|y| {
-            (0..columns)
-                .map(|x| {
-                    if cells[(y * columns + x) as usize] {
-                        '#'
-                    } else {
-                        '.'
-                    }
-                })
-                .collect()
-        })
+    let Some(height) = height else {
+        return Ok(None);
+    };
+    if saved.is_none() {
+        w = columns;
+        h = rows;
+    }
+    if w.saturating_mul(h) > super::MAX_MAP_CELLS as usize {
+        return Err(usage("wall layout exceeds the cell limit"));
+    }
+    let mut layout = vec![vec![b'.'; w]; h];
+    if let Some(grid) = &saved {
+        for (row, old) in layout.iter_mut().zip(&grid.layout) {
+            for (dst, gap) in row.iter_mut().zip(old.bytes()) {
+                if matches!(gap, b'D' | b'W') {
+                    *dst = gap;
+                }
+            }
+        }
+    }
+    for (x, y) in cells {
+        if let Some(dst) = layout.get_mut(y).and_then(|row| row.get_mut(x)) {
+            *dst = b'#';
+        } else {
+            return Err(usage("wall outside the map bounds"));
+        }
+    }
+    let layout = layout
+        .into_iter()
+        .map(|row| row.into_iter().map(char::from).collect())
         .collect();
-    Some(WallGrid {
+    Ok(Some(WallGrid {
         height,
         layout,
-        exact: false,
-    })
+        exact: saved.is_some(),
+    }))
 }
 
 /// A layout stored by `iso-scene tiled`; rejects anything a `.walls` parser
 /// would reject instead of writing a broken file.
 fn layout_grid(text: &str, height: u32) -> Option<WallGrid> {
+    if text.len() > (super::MAX_MAP_CELLS as usize) * 3 {
+        return None;
+    }
     let layout: Vec<String> = text
         .lines()
         .map(|line| line.trim_end_matches('\r').to_owned())
@@ -465,7 +534,7 @@ fn layout_grid(text: &str, height: u32) -> Option<WallGrid> {
                     .chars()
                     .all(|character| matches!(character, '#' | '.' | 'D' | 'W'))
         })
-        || !layout.iter().any(|row| row.contains('#'))
+        || columns.saturating_mul(layout.len()) > super::MAX_MAP_CELLS as usize
     {
         return None;
     }
@@ -643,7 +712,7 @@ fn render_scene(
     map_path: &str,
     scale: u32,
     placements: &[Placement],
-    used: &BTreeSet<String>,
+    declarations: &str,
     settings: &SceneSettings,
 ) -> String {
     use std::fmt::Write as _;
@@ -653,9 +722,7 @@ fn render_scene(
         "// generated from {map_path} by `iso-scene import-tiled`"
     );
     let _ = writeln!(scene, "version 1;\n");
-    for model in used {
-        let _ = writeln!(scene, "include \"{model}.model\";");
-    }
+    scene.push_str(declarations);
     let _ = writeln!(scene, "\nrender iso;\nscale {scale};");
     let background = settings.background.as_deref().unwrap_or("transparent");
     let _ = writeln!(scene, "background {background};");
@@ -701,40 +768,4 @@ fn number(value: f64) -> String {
     } else {
         format!("{value:.4}")
     }
-}
-
-fn copy_assets(models: &Path, output: &Path) -> Parsed<()> {
-    for folder in ["materials", "textures"] {
-        let source = models.join(folder);
-        if source.is_dir() {
-            copy_tree(&source, &output.join(folder))?;
-        }
-    }
-    Ok(())
-}
-
-fn copy_tree(source: &Path, target: &Path) -> Parsed<()> {
-    fs::create_dir_all(target)
-        .map_err(|error| usage(format!("cannot create `{}`: {error}", target.display())))?;
-    let mut entries: Vec<_> = fs::read_dir(source)
-        .map_err(|error| usage(format!("cannot read `{}`: {error}", source.display())))?
-        .collect::<std::io::Result<Vec<_>>>()
-        .map_err(|error| usage(error.to_string()))?;
-    entries.sort_by_key(std::fs::DirEntry::file_name);
-    for entry in entries {
-        let path = entry.path();
-        let destination = target.join(entry.file_name());
-        if path.is_dir() {
-            copy_tree(&path, &destination)?;
-        } else if path.is_file() {
-            fs::copy(&path, &destination).map_err(|error| {
-                usage(format!(
-                    "cannot copy `{}` to `{}`: {error}",
-                    path.display(),
-                    destination.display()
-                ))
-            })?;
-        }
-    }
-    Ok(())
 }

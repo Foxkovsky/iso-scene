@@ -55,7 +55,7 @@ function cliCandidates() {
     const bundled = path.join(__dirname, 'bin', process.platform === 'win32' ? 'iso-scene.exe' : 'iso-scene');
     if (configured === 'iso-scene' && fs.existsSync(bundled)) return [bundled];
     const fallback = path.join(os.homedir(), '.cargo', 'bin', 'iso-scene');
-    return configured === fallback ? [configured] : [configured, fallback];
+    return configured === 'iso-scene' ? [configured, fallback] : [configured];
 }
 
 function runCli(args, cwd, token) {
@@ -406,7 +406,7 @@ async function build(document) {
     fs.mkdirSync(outDir, { recursive: true });
     output.show(true);
     output.appendLine('Сборка: ' + file);
-    const source = liveFile(document);
+    const source = file;
     try {
         const png = path.join(outDir, `${stem}.png`);
         await runCli(['render', source, '--base', base, ...exportFlags(document), '-o', png], base);
@@ -414,9 +414,12 @@ async function build(document) {
         const vox = path.join(outDir, `${stem}.vox`);
         await runCli(['voxel', source, '--base', base, '-o', vox], base);
         output.appendLine(vox);
-        if (path.extname(file).toLowerCase() === '.scene') {
+        if (path.extname(file).toLowerCase() === '.scene' && !furniture.isOrtho(document.getText())) {
             const tiled = path.join(outDir, `${stem}-tiled`);
-            await runCli(['tiled', source, '--base', base, '--tile-layer', '-o', tiled], base);
+            const tiles = vscode.workspace.getConfiguration('isoScene').get('tiledTileLayer');
+            const args = ['tiled', source, '--base', base, ...(tiles ? ['--tile-layer'] : []), '-o', tiled];
+            const result = await runCli(args, base);
+            if (result.stderr) output.appendLine(result.stderr.trim());
             output.appendLine(path.join(tiled, 'scene.tmj'));
         }
         diagnostics.delete(document.uri);
@@ -485,7 +488,8 @@ function isScene(document) {
 
 function hasModels(dir) {
     try {
-        return fs.readdirSync(dir).some((name) => name.endsWith('.model'));
+        if (path.extname(dir) === '.scene' && fs.statSync(dir).isFile()) return true;
+        return !furniture.modelFiles(dir).next().done;
     } catch {
         return false;
     }
@@ -495,6 +499,12 @@ function modelCandidates(base) {
     const configured = vscode.workspace.getConfiguration('isoScene').get('models') || 'objects';
     const folders = (vscode.workspace.workspaceFolders || []).map((folder) => folder.uri.fsPath);
     const candidates = [];
+    // A map built by this extension sits in out/<stem>-tiled/. Restore
+    // inline declarations (the room shell, for example) from its source.
+    const mapDir = path.basename(base);
+    if (configured === 'objects' && mapDir.endsWith('-tiled') && path.basename(path.dirname(base)) === 'out') {
+        candidates.push(path.resolve(base, '..', '..', mapDir.slice(0, -6) + '.scene'));
+    }
     if (path.isAbsolute(configured)) {
         candidates.push(configured);
     } else {
@@ -522,10 +532,10 @@ async function chooseModels(base) {
     const found = modelCandidates(base).find(hasModels);
     if (found) return found;
     const value = await vscode.window.showInputBox({
-        title: 'Tiled → scene: папка с .model',
-        prompt: 'Где лежат модели, на которые ссылаются тайлы и объекты карты?',
+        title: 'Tiled → scene · библиотека или исходная сцена',
+        prompt: 'Укажите папку с моделями или исходный файл .scene со встроенными объектами.',
         value: modelCandidates(base)[0] || '',
-        validateInput: (text) => hasModels(text) ? '' : 'В папке нет файлов .model'
+        validateInput: (text) => hasModels(text) ? '' : 'Не найдены модели или исходная сцена'
     });
     return value || undefined;
 }
@@ -622,6 +632,20 @@ async function startLsp() {
     }
     lsp = client;
     vscode.workspace.textDocuments.forEach(openInLsp);
+    // CLI and extension ship together. Check a manually selected binary
+    // once at startup, outside the per-keystroke preview loop.
+    const version = require('./package.json').version;
+    try {
+        const { stdout } = await runCli(['--version'], folder?.uri.fsPath);
+        const installed = stdout.trim();
+        if (lsp !== client) return;
+        output.appendLine(`Расширение ${version}, CLI ${installed}`);
+        if (installed !== 'iso-scene ' + version) {
+            vscode.window.showWarningMessage(`Версии iso-scene различаются. Расширение ${version}, CLI ${installed}. Проверьте isoScene.executable.`);
+        }
+    } catch (error) {
+        output.appendLine('Не удалось определить версию CLI. ' + error.message);
+    }
 }
 
 async function restartLsp() {
@@ -743,7 +767,7 @@ function activate(context) {
                 return;
             }
             if (doc.isDirty && !await doc.save()) return;
-            build(doc);
+            return build(doc);
         }),
         vscode.commands.registerCommand('isoScene.sprites', async () => {
             const doc = vscode.window.activeTextEditor?.document || current;

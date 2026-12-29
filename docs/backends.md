@@ -138,7 +138,8 @@ iso-scene render examples/classroom.scene -o out/light.html
 
 The standalone HTML embeds both PNGs and a draggable point light. Only a
 single view can be exported to HTML. PNG passes also accept a list of
-`--rotate` angles.
+`--rotate` angles. The filenames are `<stem>-<angle>.png`,
+`<stem>-<angle>.albedo.png` and `<stem>-<angle>.normal.png`.
 
 For a softly shaded base with baked contact shadows, use
 `iso-scene render examples/cushion.scene --style maquette --supersample 2 -o out/cushion.html`.
@@ -159,7 +160,10 @@ side of a silhouette, keeping narrow foreground objects readable. Texture
 and decal details stay attached to geometry. Supersampling (default 2)
 resolves visibility before the final native pixel pass.
 
-The sun direction and shadow strength come from the scene. In this style,
+For Loft, Maquette and Pixel Art, the sun direction and shadow strength
+come from the scene. Strength scales the occluded fraction of direct light
+up to full shadow. Zero leaves the direct light on. Decal filtering weights
+linear RGB by opacity before interpolation. In this style,
 built-in `glass` and glass-textured materials stay visible but pass sunlight. Leave an
 opening in the wall behind them. Frame bars and solid walls block the sun.
 This models direct light only. Glass does not refract the camera view.
@@ -256,10 +260,10 @@ Occupancy sampling of the same `SceneGraph`:
   the exact placements of a `--tile-layer` map and the wall gaps. Object
   layers carry the positions in `footprint_*` properties.
 
-`import-tiled` rebuilds `<name>.walls` from the map. A map written by
-`iso-scene tiled` carries the exact layout in `iso_walls_layout` and
-`iso_walls_height`, so door (`D`) and window (`W`) gaps and the
-back/front wall layers survive a round trip. A foreign map has only the wall
+`import-tiled` rebuilds `<name>.walls` from the map. The current wall layers
+supply the occupied cells, including edits made in Tiled. The saved
+`iso_walls_layout` identifies door (`D`) and window (`W`) gaps where a
+cell is still empty. `iso_walls_height` retains the wall height. A foreign map has only the wall
 layers: the cells are recovered from them and the gaps become plain floor
 (the header says so). A map with walls but no objects imports as an empty
 scene plus `.walls`. The wall *material* is never in the map, so the generated
@@ -274,6 +278,17 @@ Objects are written as tile objects in an `objectgroup` layer, ordered by
 depth (`x + width + y + depth + z`, far to near). This allows several objects
 in one cell and objects above the floor. The tileset has no `tileoffset`; each
 object is positioned by its sprite anchor and the map's isometric origin.
+
+An enclosing platform is drawn first so its floor does not cover the
+furniture. The largest footprint must contain all placement origins,
+lie at or below them and support at least one smaller, raised object.
+Items on that platform use the center of the footprint plus elevation as
+the depth key so a wide bench does not obscure a stool in front of it.
+For tile layers the platform gets a separate layer below the other objects.
+Auto-sized rooms with a platform and no wall grid reserve transparent cells
+behind the room for height, within the map size limit. An explicit `canvas`
+or wall grid keeps its original coordinate frame. Without a floor material
+the neutral grid in an auto-sized room starts hidden and can be toggled in Tiled.
 
 Tiled stores isometric object positions **unprojected**: both axes count
 `tileheight` pixels per cell, and Tiled projects them itself
@@ -316,7 +331,10 @@ so objects sharing a cell (a chair under a table, a box on a shelf) go to
 extra layers `objects-2`, `objects-3`, …, in depth order: the n-th object in
 a cell is on the n-th layer. At most 16 objects may share a cell in this mode
 (`E0602`); the object layer has no such limit. A tile layer has no
-elevation, so a raised object is drawn on the cell under it.
+elevation, so a raised object is drawn on the cell under it. The tile
+definition preserves the original z and fractional origin for import.
+Different offsets use different tile IDs. For editing objects at arbitrary
+heights, use the default object layer.
 
 The `floor` layer remains a regular tile layer. Because object order is stored
 in the object layer, the Tiled `draworder` is `index`; do not sort objects in
@@ -331,8 +349,16 @@ turns a Tiled map back into a `.scene`:
   become a `place ...` line (the format `iso-scene tiled` writes);
 - tile layers: each tile's `model` property (or its `type`) names the model;
   `--cell` is the number of scene units per Tiled cell;
-- the referenced `.model` files, `materials/` and `textures/` are copied next
-  to the scene, so it renders without the original map.
+- the importer resolves object declarations inside nested model folders,
+  including files with several objects or different file and object names.
+  It copies the referenced models and dependencies into the output tree.
+
+For scenes with inline objects, use `--models path/to/original.scene`.
+The importer takes declarations, includes and their assets from the source
+and positions from the map. Loops that generated placements become individual
+`place` statements. Keep the output separate from the original scene.
+Flipped sprites cannot be represented in a placement. Remove flips in Tiled
+before importing. Tile layers must use complete JSON arrays.
 
 Defaults are chosen for two common cases: an object-layer map uses
 `scale = map.tileheight`, `cell = 1` (model units are blocks); a tile-layer
@@ -341,7 +367,11 @@ university game, where model units are pixels). Override both with `--scale`
 and `--cell` when the source uses another convention.
 
 `--layers` is a comma-separated list or `all`; it defaults to `objects`, so a
-huge floor layer is not imported unless asked for. The importer reads
+huge floor layer is not imported unless asked for. On maps with
+`iso_units = "blocks"`, selecting `objects` includes the generated overflow
+layers `objects-2`, `objects-3`, etc. An explicit numbered name selects just
+that layer. Optional `iso_origin_x/y` describe a map extended into negative
+world coordinates. The importer reads
 isometric JSON/TMJ maps and does not reconstruct `merge` groups: it places
 the existing `.model` files.
 

@@ -39,8 +39,9 @@
   автодополнение ключевых слов, фигур со сниппетами, объектов после
   `place`, материалов и якорей.
 - **Сборка** (`Scene: собрать`) складывает в `out/`: `<имя>.png`,
-  `<имя>.vox`, а для `.scene` ещё `<имя>-tiled/scene.tmj`. Лог — в канале
-  «Iso Scene».
+  `<имя>.vox`, а для изометрических сцен ещё `<имя>-tiled/scene.tmj`.
+  По умолчанию предметы можно свободно двигать в слое объектов Tiled.
+  Настройка `isoScene.tiledTileLayer` включает привязку к сетке.
 - **Лист спрайтов** (`Scene: экспорт листа спрайтов`, также в контекстном
   меню редактора): спрашивает число направлений (1/2/4/8/16) и якорь
   (`front`/`center`/…), запускает `iso-scene sprites` и складывает в
@@ -50,8 +51,10 @@
 - **Tiled → scene** (`Scene: импортировать Tiled-карту`, также в заголовке
   `.tmj` и контекстном меню): запускает `iso-scene import-tiled`, складывает
   `.scene`, модели и материалы в `out/<имя>-scene/` (рядом, если карта уже
-  лежит в `out/`), открывает сцену и её предпросмотр. Папка моделей —
-  настройка `isoScene.models` (по умолчанию `objects`), слои —
+  лежит в `out/`), открывает сцену и её предпросмотр. Для карты из
+  `out/<имя>-tiled/` расширение автоматически находит исходный `<имя>.scene`.
+  В `isoScene.models` можно задать исходную сцену со встроенными объектами
+  или библиотеку с вложенными папками (по умолчанию `objects`). Слои задаёт
   `isoScene.tiledLayers` (по умолчанию `objects`, можно `all` или список
   через запятую).
 - Если CLI старый и не знает `lsp`, расширение пишет об этом в канал
@@ -65,33 +68,35 @@
 ## Установка
 
 ```bash
-cargo install --path crates/scene-cli
-cd editors/vscode && npx @vscode/vsce package
-code --install-extension iso-scene-0.10.0.vsix
+cargo install --locked --path crates/scene-cli
+./tools/package-linux.sh iso-scene.vsix
+code --install-extension ./iso-scene.vsix --force
 ```
 
-CLI ищется в `PATH`, затем в `~/.cargo/bin/iso-scene`; путь задаётся
-настройкой `isoScene.executable`.
+Команды выполняются из корня репозитория в Linux x64. Пакет включает CLI
+той же версии. Если задан явный путь `isoScene.executable`, используется он.
+Без встроенного CLI расширение ищет `iso-scene` в `PATH` и `~/.cargo/bin/`.
+При расхождении версий расширение покажет предупреждение.
 
 ## Тесты
 
 ```bash
 cargo build --release -p scene-cli
-node --test editors/vscode/test     # или make vscode-test
+make vscode-test
 ```
 
 Это быстрые тесты в Node: клиент LSP и связка расширения с поддельным
 модулем `vscode`, оба на настоящем `iso-scene lsp`.
 
-В самом VS Code (13 проверок на копии `examples/` в одноразовом профиле:
+В самом VS Code на копии `examples/` в одноразовом профиле проверяются
 ошибки в Problems при наборе и после правки включённой модели, подсказки,
 F12, автодополнение, символы, `.walls`, сборка, предпросмотр, откат на
-встроенные подсказки без CLI или со старым CLI):
+встроенные подсказки без CLI или со старым CLI.
 
 ```bash
 make vscode-it                       # из исходников расширения
 VSCODE=/usr/share/code/code xvfb-run -a \
-    node editors/vscode/test/vscode/run.js --vsix iso-scene-0.10.0.vsix
+    node editors/vscode/test/vscode/run.js --vsix iso-scene.vsix
 ```
 
 `VSCODE` — исполняемый файл редактора (у Arch-пакета это

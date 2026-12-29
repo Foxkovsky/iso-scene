@@ -644,3 +644,50 @@ fn floor_material_tints_the_floor_tile() {
     );
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn the_room_floor_is_drawn_before_its_furniture_even_when_placed_last() {
+    let scene = compile(
+        "version 1; object shell (10,8) { box at (0,0,0) size (10,8,1); box at (0,0,1) size (10,1,3); }
+         object chair (1,1) { box at (0,0,0) size (1,1,2); }
+         render iso; scale 8; place chair at (3,2,1); place shell at (0,0,0);",
+    );
+    for tiles in [false, true] {
+        let dir = temp_dir("platform");
+        let report = export_with(&scene, None, tiles, WallOrder::default(), &dir).unwrap();
+        let map: serde_json::Value =
+            serde_json::from_slice(&fs::read(report.map).unwrap()).unwrap();
+        let layers = &map["layers"];
+        assert!(report.cells[1] >= 12);
+        assert_eq!(layers[0]["visible"], false);
+        assert_eq!(layers[0]["data"][0], 0);
+        assert_eq!(
+            layers[0]["data"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|v| **v == 1)
+                .count(),
+            80
+        );
+        if tiles {
+            assert_eq!(layers[2]["name"], "objects-2");
+            assert!(
+                layers[1]["data"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&serde_json::json!(3))
+            );
+            assert!(
+                layers[2]["data"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&serde_json::json!(2))
+            );
+        } else {
+            assert_eq!(layers[1]["objects"][0]["name"], "shell");
+            assert_eq!(layers[1]["objects"][1]["name"], "chair");
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

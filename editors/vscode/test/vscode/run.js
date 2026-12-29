@@ -23,10 +23,13 @@ const vsix = process.argv.includes('--vsix') ? path.resolve(process.argv[process
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'iso-scene-vscode-it-'));
 const workspace = path.join(temp, 'workspace');
 fs.cpSync(path.join(repo, 'examples'), workspace, { recursive: true });
+// Keep multi-view previews small on low-memory test machines.
+const classroom = path.join(workspace, 'classroom.scene');
+fs.writeFileSync(classroom, fs.readFileSync(classroom, 'utf8').replace('scale 32;', 'scale 8;'));
 fs.writeFileSync(path.join(workspace, 'room.walls'), 'version 1;\nlayout {\n"###"\n"#.#"\n"###"\n}\n');
 fs.mkdirSync(path.join(workspace, '.vscode'));
 fs.writeFileSync(path.join(workspace, '.vscode', 'settings.json'),
-    JSON.stringify({ 'isoScene.executable': cli, 'security.workspace.trust.enabled': false }, null, 2));
+    JSON.stringify({ ...(vsix ? {} : { 'isoScene.executable': cli }), 'security.workspace.trust.enabled': false }, null, 2));
 
 const profile = ['--user-data-dir', path.join(temp, 'user'), '--extensions-dir', path.join(temp, 'extensions')];
 if (vsix) {

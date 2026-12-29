@@ -25,6 +25,14 @@ struct Options {
 }
 
 impl Options {
+    fn png_extension(&self) -> &'static str {
+        match self.pass {
+            RenderPass::Lit => "png",
+            RenderPass::Normal => "normal.png",
+            RenderPass::Albedo => "albedo.png",
+        }
+    }
+
     fn render(
         &self,
         scene: &scene_core::SceneGraph,
@@ -91,7 +99,7 @@ fn light_preview(loaded: &Loaded, output: &Path, options: &Options) -> Parsed<Ex
     Ok(ExitCode::SUCCESS)
 }
 
-/// Render the scene once per quarter turn into `<out>/<stem>-<angle>.png`.
+/// Render one PNG per angle, keeping the same pass suffix as a single view.
 fn render_rotations(
     loaded: &Loaded,
     rotations: &[u16],
@@ -126,7 +134,7 @@ fn render_rotations(
         let image = options
             .render(&scene)
             .map_err(|diagnostic| loaded.report(&diagnostic))?;
-        let out = directory.join(format!("{stem}-{degrees}.png"));
+        let out = directory.join(format!("{stem}-{degrees}.{}", options.png_extension()));
         scene_render::write_png(&image, &out).map_err(usage)?;
         println!(
             "wrote {} ({}x{}, {} instances, {degrees}°)",
@@ -269,13 +277,7 @@ fn run(args: Vec<String>) -> Parsed<ExitCode> {
     if let Some(rotate) = rotations.first() {
         loaded.scene.rotate_z(*rotate);
     }
-    let output = output.unwrap_or_else(|| {
-        loaded.default_output(match pass {
-            RenderPass::Lit => "png",
-            RenderPass::Normal => "normal.png",
-            RenderPass::Albedo => "albedo.png",
-        })
-    });
+    let output = output.unwrap_or_else(|| loaded.default_output(options.png_extension()));
     create_parent(&output)?;
     let scene = &loaded.scene;
     let svg = output

@@ -165,6 +165,7 @@ place door at (-3, 2, 0) turn 80 * t;      // петля — в локально
 | `sprites a.model b.scene --views 8 --atlas` | лист спрайтов, `sheet.json`, тайлсеты Tiled, атлас Phaser/PixiJS |
 | `animate scene` | каждая `animation` — лента кадров, анимированный тайл Tiled и карта |
 | `tiled scene --walls room.walls` | изометрическая карта Tiled: пол, стены, тени, объекты, коллизии |
+| `import-tiled map.tmj --models room.scene -o back` | взять определения из исходника и позиции из карты Tiled |
 | `check` / `eval` | диагностика / вычисленный граф сцены |
 | `help [тема]` / `limits` | раздел спецификации / все лимиты с кодами ошибок |
 
@@ -175,11 +176,13 @@ place door at (-3, 2, 0) turn 80 * t;      // петля — в локально
 
 **VS Code.** `editors/vscode`: живой предпросмотр (изометрия, чертёж,
 воксели), ошибки в Problems при наборе, подсказки, переход к объявлению,
-структура файла, автодополнение, сборка и лист спрайтов.
+структура файла, автодополнение, сборка, лист спрайтов и импорт Tiled.
+Скрипт для Linux x64 сверяет версии и включает CLI в пакет расширения.
 
 ```bash
-cd editors/vscode && npx @vscode/vsce package
-code --install-extension iso-scene-0.4.0.vsix
+cargo install --locked --path crates/scene-cli
+./tools/package-linux.sh iso-scene.vsix
+code --install-extension ./iso-scene.vsix --force
 ```
 
 **Любой редактор с LSP.** `iso-scene lsp` работает по Language Server
@@ -227,6 +230,7 @@ claude mcp add iso-scene -- iso-scene mcp
 
 ```bash
 make fmt          # форматирование
+./tools/check-library.py  # после сборки release с библиотекой ../objects
 make ci           # fmt-check, clippy -D warnings, тесты, документация
 make bench        # бенчмарки criterion
 make vscode-test  # тесты расширения VS Code в Node

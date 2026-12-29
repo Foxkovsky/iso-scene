@@ -26,7 +26,7 @@ fn run(args: Vec<String>) -> Parsed<ExitCode> {
     let mut output = PathBuf::from("out/scene-from-tiled");
     let mut name = "scene".to_string();
     let mut args = Args::new(args).hints(&[
-        ("--models", "a model directory"),
+        ("--models", "a model directory or source .scene"),
         ("--layers", "layer names or `all`"),
         ("--scale", "pixels per block"),
         ("--cell", "scene units per Tiled cell"),

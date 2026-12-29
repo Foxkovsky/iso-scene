@@ -180,6 +180,7 @@ halo around those pixels; SVG and orthographic views keep the flat image.
 | `sprites a.model b.scene --views 8 --atlas` | sprite sheet, `sheet.json`, Tiled tilesets, Phaser/PixiJS atlas |
 | `animate scene` | each `animation` as a strip, GIF, animated Tiled tile and a map; `--mp4 --mp4-scale 3 --mp4-loops 3` via ffmpeg |
 | `tiled scene --walls room.walls` | isometric Tiled map with floor, walls, shadows, objects, collisions |
+| `import-tiled map.tmj --models room.scene -o back` | use source declarations and restore placements from Tiled |
 | `check` / `eval` | diagnostics / the evaluated scene graph |
 | `help [topic]` / `limits` | one section of the spec / every limit with its error code |
 
@@ -190,11 +191,13 @@ codes are listed in the spec.
 
 **VS Code.** `editors/vscode`: live preview (four isometric sides, drawing,
 voxels), errors in Problems as you type, hover, go to definition, outline,
-completion, build, sprite-sheet and Tiled-import commands.
+completion, build, sprite-sheet and Tiled-import commands. On Linux x64 the
+packaging script bundles the matching CLI and checks both versions.
 
 ```bash
-cd editors/vscode && npx @vscode/vsce package
-code --install-extension iso-scene-0.8.0.vsix
+cargo install --locked --path crates/scene-cli
+./tools/package-linux.sh iso-scene.vsix
+code --install-extension ./iso-scene.vsix --force
 ```
 
 **Any LSP editor.** `iso-scene lsp` speaks the Language Server Protocol over
@@ -240,6 +243,7 @@ and top view, and an animated door.
 
 ```bash
 make fmt          # format
+./tools/check-library.py  # after a release build, with ../objects
 make ci           # fmt-check, clippy -D warnings, tests, docs
 make bench        # criterion benchmarks
 make vscode-test  # VS Code extension tests in Node
