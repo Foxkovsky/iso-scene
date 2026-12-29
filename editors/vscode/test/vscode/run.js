@@ -21,6 +21,9 @@ const cli = process.env.ISO_SCENE || path.join(repo, 'target', 'release', 'iso-s
 const vsix = process.argv.includes('--vsix') ? path.resolve(process.argv[process.argv.indexOf('--vsix') + 1]) : null;
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'iso-scene-vscode-it-'));
+// The agent host keeps its own logs outside --user-data-dir by default.
+const env = { ...process.env, COPILOT_HOME: path.join(temp, 'copilot') };
+process.on('exit', () => fs.rmSync(temp, { recursive: true, force: true, maxRetries: 3 }));
 const workspace = path.join(temp, 'workspace');
 fs.cpSync(path.join(repo, 'examples'), workspace, { recursive: true });
 // Keep multi-view previews small on low-memory test machines.
@@ -33,7 +36,7 @@ fs.writeFileSync(path.join(workspace, '.vscode', 'settings.json'),
 
 const profile = ['--user-data-dir', path.join(temp, 'user'), '--extensions-dir', path.join(temp, 'extensions')];
 if (vsix) {
-    const install = cp.spawnSync(codeCli, [...profile, '--install-extension', vsix], { encoding: 'utf8', timeout: 120000 });
+    const install = cp.spawnSync(codeCli, [...profile, '--install-extension', vsix], { env, encoding: 'utf8', timeout: 120000 });
     process.stdout.write(install.stdout + install.stderr);
     if (install.status !== 0) process.exit(install.status || 1);
 }
@@ -49,6 +52,5 @@ const args = [
 if (vsix) fs.mkdirSync(path.join(temp, 'none'));
 if (vsix) fs.writeFileSync(path.join(temp, 'none', 'package.json'),
     JSON.stringify({ name: 'none', version: '0.0.0', engines: { vscode: '*' } }));
-const result = cp.spawnSync(code, args, { stdio: 'inherit' });
-fs.rmSync(temp, { recursive: true, force: true });
+const result = cp.spawnSync(code, args, { env, stdio: 'inherit' });
 process.exit(result.status ?? 1);
