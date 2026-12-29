@@ -164,7 +164,15 @@ pub fn read_png(path: &Path) -> Result<Image, String> {
 pub fn write_png(image: &Image, path: &Path) -> Result<(), String> {
     let file = File::create(path)
         .map_err(|cause| format!("cannot create `{}`: {cause}", path.display()))?;
-    let writer = BufWriter::new(file);
+    encode_png(image, BufWriter::new(file))
+}
+
+/// Encode the same PNG into a file or memory buffer.
+///
+/// # Errors
+///
+/// Returns an error when the encoder or destination rejects the image.
+pub fn encode_png(image: &Image, writer: impl std::io::Write) -> Result<(), String> {
     let mut encoder = png::Encoder::new(writer, image.width, image.height);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);

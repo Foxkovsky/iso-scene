@@ -111,6 +111,110 @@ screen_y = -z * scale
 depth    = x
 ```
 
+## Sprite relighting
+
+For an isometric pixel scene or model, `render --pass albedo` exports unlit
+top tones, textures, ink and decals. `render --pass normal` exports matching
+camera-space normals. Ink pixels face the viewer so edges shared by two
+faces have a stable direction. Both keep the same framing (including the halo margin)
+and use transparent backgrounds. Neither bakes sun, shadows or bloom. The
+floor, if present, is part of both images. Emissive faces use their emission
+colour as albedo, so the preview relights them like other surfaces.
+
+Read the normal texture as linear data without sRGB decoding. Decode RGB
+with `normalize(rgb * 2 - 1)`. The basis in world XYZ is screen right
+`(1,-1,0)/sqrt(2)`, up `(-1,-1,2)/sqrt(6)`, towards the camera
+`(1,1,1)/sqrt(3)`. For a point light above a sprite use
+`L = (light.x - pixel.x, pixel.y - light.y, height)` in pixels.
+The diffuse factor is `max(0, dot(N, normalize(L)))`. Multiply by light
+colour and intensity and attenuate with distance before adding ambient light.
+These 2D layers do not store depth or cast dynamic shadows.
+
+```sh
+iso-scene render examples/classroom.scene --pass albedo -o out/albedo.png
+iso-scene render examples/classroom.scene --pass normal -o out/normal.png
+iso-scene render examples/classroom.scene -o out/light.html
+```
+
+The standalone HTML embeds both PNGs and a draggable point light. Only a
+single view can be exported to HTML. PNG passes also accept a list of
+`--rotate` angles.
+
+For a softly shaded base with baked contact shadows, use
+`iso-scene render examples/cushion.scene --style maquette --supersample 2 -o out/cushion.html`.
+The base layer is a transparent maquette render. A matching normal map
+averages the visible samples and excludes self-lit surfaces, so they stay
+bright under a moving fill light. Shadows stay fixed. Voxel previews and
+standalone albedo/normal PNG passes use their existing renderers.
+
+## loft
+
+`iso-scene render examples/cushion.scene --style loft -o loft.png` renders
+at the scene scale with one-pixel contours, stepped warm lighting, cool
+contact shadows and a fixed 128-colour palette. All visible surfaces,
+including decals and emissive materials, use the same ramps across views.
+An explicit background colour stays exact. Interactive fill lighting may
+introduce additional colours. Depth discontinuities ink the far
+side of a silhouette, keeping narrow foreground objects readable. Texture
+and decal details stay attached to geometry. Supersampling (default 2)
+resolves visibility before the final native pixel pass.
+
+The sun direction and shadow strength come from the scene. In this style,
+built-in `glass` and glass-textured materials stay visible but pass sunlight. Leave an
+opening in the wall behind them. Frame bars and solid walls block the sun.
+This models direct light only. Glass does not refract the camera view.
+The style supports PNG, interactive HTML and iso sprite sheets. HTML uses
+the baked base with a movable fill light. The palette flag belongs only to
+`pixel-art`. The original CLI default remains `pixel`.
+
+## pixel-art
+
+`iso-scene render examples/cushion.scene --style pixel-art --palette 64 -o cushion.png`
+uses the same geometry, lighting, textures and frame as maquette. The final
+pass thresholds coverage, shades creases and highlights, adds a one-pixel
+silhouette and matches colours to a fixed palette. Choose 32, 64 (default)
+or 128 colours. The same ramps are shared across views and objects, so the
+palette does not shift when the camera rotates. An explicit background and
+the optional sprite contact shadow are composited separately.
+
+Both `render` and `sprites` accept these flags for iso views. Supersampling
+defaults to 2 for pixel-art. It changes lighting precision, while scene
+scale sets the output resolution. HTML previews use the quantized base
+and matching normals. Moving the light may introduce intermediate colours.
+The CLI default remains `pixel`.
+
+## maquette
+
+An opt-in smooth raster style for `render iso`; the pixel renderer stays the
+default and its output is unchanged.
+
+- `iso-scene render scene.scene --style maquette -o scene.png` renders at
+  `--supersample 4` (1..=4) times the scene scale and area-filters the samples
+  back to the scene scale. Without `--voxel`, the frame, the anchor and the
+  output size match the pixel renderer except for its extra glow margin.
+- `--voxel N` turns the scene into a voxel model at `N` voxels per block before
+  the maquette shading; it only works with `--style maquette`. The same frame
+  rules, floor, sun and soft shadow are used on the quantized surfaces, so a
+  voxel render keeps the maquette light but has a stepped silhouette. The
+  voxel-grid limits from `docs/spec.md` §9 apply. The flag is opt-in; without
+  it the pixel and maquette output are unchanged. Decals have no volume and
+  are not voxelized.
+- Outlines are not drawn. Faces get a cool sky term, a warm sun and three
+  ray-traced terms: contact ambient occlusion near edges, a broad
+  sky-visibility term (the soft shadow under a tabletop or inside a cabinet)
+  and an eight-sample sun disc for soft cast shadows.
+- Supports PNG and interactive HTML. SVG and orthographic views are rejected. Sprite
+  sheets accept the same style (`iso-scene sprites ... --style maquette`); a
+  maquette sprite has the same frame and anchor as the pixel sprite, so it can
+  replace it in a sheet without moving anything.
+- The material albedo is its `top` tone (or `emission`); explicit `left` and
+  `right` tones belong to the pixel style and are not used here. The scene's
+  `sun` direction drives the key light, while the soft sky fill is part of the
+  style.
+- The style is deterministic. Procedural material textures and decals are
+  sampled; a PNG albedo material falls back to its flat `color`, and
+  halo/glow is ignored.
+
 ## Output
 
 - No anti-aliasing. Pixels are filled by the same coverage rule for every

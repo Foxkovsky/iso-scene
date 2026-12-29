@@ -149,6 +149,9 @@ fn tools() -> Value {
                     "scale": {"type": "integer", "minimum": 1, "maximum": 256, "description": "pixels per block; a scene supplies it, a model defaults to 16"},
                     "projection": {"type": "string", "enum": ["iso", "top", "front", "side"]},
                     "pivot": {"type": "string", "enum": ["front", "back", "left", "right", "center"]},
+                    "style": {"type": "string", "enum": ["pixel", "pixel-art", "loft", "maquette"], "description": "flat, lit pixel art, warm inked loft or maquette"},
+                    "palette": {"type": "integer", "enum": [32,64,128], "description": "pixel-art colours, default 64"},
+                    "supersample": {"type": "integer", "minimum": 1, "maximum": 4, "description": "samples per axis, default 4 for maquette or 2 for pixel-art and loft"},
                     "atlas": {"type": "boolean", "description": "also write a Phaser/PixiJS atlas"},
                     "shadow": {"type": "boolean", "description": "bake the contact shadow; default true"},
                     "out": {"type": "string", "description": "output directory; default out/sprites/<stem>"},
@@ -758,6 +761,31 @@ fn sprites(arguments: &Value, root: &Path) -> Result<Value, String> {
             .ok_or_else(|| "`pivot` must be front, back, left, right or center".to_owned())?,
         None => Pivot::default(),
     };
+    let style = match arguments["style"].as_str() {
+        Some(name) => scene_backend_iso::Style::parse(name).ok_or_else(|| {
+            format!("unknown style `{name}`; use pixel, pixel-art, loft or maquette")
+        })?,
+        None => scene_backend_iso::Style::Pixel,
+    };
+    let palette = arguments.get("palette").map(ToString::to_string);
+    let style = style.with_palette(palette.as_deref())?;
+    if style != scene_backend_iso::Style::Pixel && projection != Projection::Iso {
+        return Err(
+            "pixel-art, loft and maquette are only available for the iso projection".to_owned(),
+        );
+    }
+    let supersample = match arguments["supersample"].as_u64() {
+        Some(value) => u32::try_from(value)
+            .ok()
+            .filter(|value| (1..=scene_backend_iso::MAX_SUPERSAMPLE).contains(value))
+            .ok_or_else(|| {
+                format!(
+                    "`supersample` must be in 1..={}",
+                    scene_backend_iso::MAX_SUPERSAMPLE
+                )
+            })?,
+        None => style.supersample(),
+    };
     let stem = arguments["name"].as_str().map_or_else(
         || {
             source.path.file_stem().map_or_else(
@@ -777,6 +805,8 @@ fn sprites(arguments: &Value, root: &Path) -> Result<Value, String> {
         projection,
         views,
         pivot,
+        style,
+        supersample,
         shadow: arguments["shadow"].as_bool().unwrap_or(true),
         padding: 0,
         debug_grid: false,

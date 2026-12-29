@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="ru" data-mode="{{MODE}}">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ISO SCENE · Свет</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--hint:#a2b3c2;--line:#344054;--accent:#f7ce87}
+body{margin:0;color:#f2f4f6;background:#0d121c;font:15px/1.5 system-ui,sans-serif}
+main{width:min(1360px,96%);margin:auto}
+header,footer,label,.row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{height:80px}strong{font-size:15px;letter-spacing:.13em}strong:before{content:'◈';margin-right:10px;font-size:23px;color:var(--accent);vertical-align:-2px}
+section{display:grid;grid-template-columns:1fr 285px;min-height:min(740px,80vh);border:1px solid var(--line);border-radius:18px;overflow:hidden}
+article{min-width:0;overflow:hidden;position:relative;background:radial-gradient(#91a9c51a .85px,transparent 1px) center / 16px 16px,radial-gradient(ellipse at 42% 42%,#29354a,#161f30 76%)}
+#source{position:absolute;width:18px;height:18px;border:1px solid currentColor;border-radius:50%;box-shadow:0 0 15px currentColor;transform:translate(-50%,-50%);pointer-events:none}
+#source:after{content:'';position:absolute;inset:5px;border-radius:50%;background:currentColor}
+canvas{position:absolute;inset:4%;width:92%;height:92%;object-fit:contain;image-rendering:pixelated;cursor:crosshair;touch-action:none}
+aside{padding:27px 24px;background:#171e2b;border-left:1px solid var(--line)}
+h1{font-size:23px;margin:0 0 23px;font-weight:600;letter-spacing:-.03em}
+p,footer,output{color:var(--hint);font-size:13px;font-variant-numeric:tabular-nums}
+p{margin-top:24px}footer{padding:15px 3px}
+button,a{display:inline-block;font:inherit;font-size:14px;padding:8px 13px;color:inherit;background:#232d3d;border:1px solid var(--line);border-radius:8px;text-decoration:none;cursor:pointer}
+a{background:var(--accent);color:#18202a;font-weight:600;border-color:transparent}
+button:hover,a:hover{filter:brightness(1.15)}
+button[aria-pressed=true]{color:var(--accent);border-color:#e4be8066;background:#393435}
+nav{display:flex;gap:5px;flex-wrap:wrap}nav button{padding:8px 9px}
+label{margin-top:20px;font-size:14px}input{cursor:pointer;accent-color:var(--accent)}
+input[type=range]{width:100%;margin:10px 0}
+input[type=color]{height:32px;width:50px;border:0;padding:0;background:none}
+.row{margin-top:18px;border-top:1px solid var(--line);padding-top:18px}
+@media(max-width:800px){section{grid-template-columns:1fr}article{height:54vh}aside{border-left:0;border-top:1px solid var(--line);padding:20px}header{height:65px}h1{font-size:19px;margin-bottom:12px}footer{flex-wrap:wrap}}
+</style>
+<main>
+<header><strong>ISO SCENE</strong><a href="#" id="save" download="light.png">Сохранить PNG ↓</a></header>
+<section>
+<article><canvas tabindex="0" aria-label="Перемещайте источник света указателем или стрелками"></canvas><i id="source" hidden></i></article>
+<aside>
+<h1>Освещение</h1>
+<nav><button aria-pressed="true">Свет</button><button>Цвет</button><button>Нормали</button></nav>
+<label>Цвет лампы<input type="color" value="#ffd69a" id="tint"></label>
+<label for="power">Яркость<output></output></label><input id="power" type="range" min="0" max="350" value="195">
+<label for="radius">Радиус<output></output></label><input id="radius" type="range" min="5" max="150" value="55">
+<label for="height">Высота<output></output></label><input id="height" type="range" min="1" max="100" value="24">
+<label for="ambient">Фоновый свет<output></output></label><input id="ambient" type="range" min="0" max="100" value="30">
+<div class="row"><button id="orbit" aria-pressed="false">По кругу</button><button id="reset">Сбросить</button></div>
+<p>Перемещайте свет мышью, пальцем или стрелками. Щёлкните, чтобы закрепить лампу. Ещё один щелчок освободит её.</p>
+</aside>
+</section>
+<footer><span id="size"></span><span>Изометрия 2 : 1</span></footer>
+</main>
+<script>
+'use strict';
+const $ = selector => document.querySelector(selector);
+const canvas = $('canvas'), ctx = canvas.getContext('2d',{willReadFrequently:true});
+const inputs = [...document.querySelectorAll('input')], tabs = [...document.querySelectorAll('nav button')];
+async function read(png) {
+    const image = new Image();
+    image.src = 'data:image/png;base64,' + png;
+    await image.decode();
+    canvas.width = image.width;
+    canvas.height = image.height;
+    ctx.drawImage(image,0,0);
+    return ctx.getImageData(0,0,image.width,image.height);
+}
+const smooth = document.documentElement.dataset.mode!=='pixel';
+if (smooth) {
+    if (document.documentElement.dataset.mode==='maquette') canvas.style.imageRendering='auto';
+    tabs[1].textContent='Основа';
+    $('#power').defaultValue='145';
+    $('#ambient').defaultValue='68';
+    $('#tint').defaultValue='#ffdfae';
+}
+async function start() {
+    const albedo = await read('{{PNG}}');
+    const normals = await read('{{PNG}}');
+    const w=canvas.width, h=canvas.height, unit=Math.min(w,h)/100;
+    $('#size').textContent=w+' × '+h+' px';
+    const frame=ctx.createImageData(w,h), out=frame.data, a=albedo.data, n=normals.data;
+    const homeX=smooth ? .73 : .32, homeY=smooth ? .32 : .22;
+    let pinned=false, mode=0, x=homeX*w, y=homeY*h, orbit=false, pending=false;
+    const lengths=new Float32Array(w*h);
+    for(let k=0;k<n.length;k+=4) {
+        const len=Math.sqrt((n[k]-127.5)**2+(n[k+1]-127.5)**2+(n[k+2]-127.5)**2);
+        lengths[k/4]=len>0?1/len:0;
+    }
+    const marker=$('#source');
+    function positionMarker() {
+        marker.hidden=mode!==0;
+        const scale=Math.min(canvas.clientWidth/w,canvas.clientHeight/h);
+        marker.style.color=inputs[0].value;
+        marker.style.left=(canvas.offsetLeft+canvas.clientWidth/2)+(x-w/2)*scale+'px';
+        marker.style.top=(canvas.offsetTop+canvas.clientHeight/2)+(y-h/2)*scale+'px';
+        marker.style.borderWidth=pinned ? '3px' : '1px';
+    }
+    new ResizeObserver(positionMarker).observe(canvas);
+    function draw(ms) {
+        pending=false;
+        if (orbit) {
+            x=w*(.5+.37*Math.cos(ms/1800));
+            y=h*(.5+.39*Math.sin(ms/1800));
+            request();
+        }
+        positionMarker();
+        const [hex,power,radius,height,ambient]=inputs.map(i=>i.value);
+        document.querySelectorAll('output').forEach((el,i)=>el.value=inputs[i+1].value+' %');
+        if (mode) { ctx.putImageData(mode===1 ? albedo : normals,0,0); return; }
+        const [r,g,b]=hex.slice(1).match(/../g).map(v=>parseInt(v,16)/255);
+        const base=ambient/100, z=height*unit, falloff=1/(radius*unit)**2;
+        for (let j=0,k=0;j<h;j++) {
+            const dy=j+.5-y, yz=dy*dy+z*z;
+            for (let i=0;i<w;i++,k+=4) {
+                if (!a[k+3]) continue;
+                if (smooth && !n[k+3]) {
+                    out[k]=a[k];out[k+1]=a[k+1];out[k+2]=a[k+2];out[k+3]=a[k+3];
+                    continue;
+                }
+                const dx=x-i-.5, distance2=dx*dx+yz;
+                const dot=(n[k]-127.5)*dx+(n[k+1]-127.5)*dy+(n[k+2]-127.5)*z;
+                const diffuse=Math.max(0,dot)*lengths[k/4]/Math.sqrt(distance2);
+                const light=diffuse*power*.01/(1+distance2*falloff);
+                out[k]=a[k]*Math.sqrt(base*.76+light*r);
+                out[k+1]=a[k+1]*Math.sqrt(base*.86+light*g);
+                out[k+2]=a[k+2]*Math.sqrt(base+light*b);
+                out[k+3]=a[k+3];
+            }
+        }
+        ctx.putImageData(frame,0,0);
+    }
+    function request() { if (!pending) {pending=true;requestAnimationFrame(draw);} }
+    function select(i,animate=false) {
+        mode=i;
+        orbit=animate;
+        if (animate) pinned=false;
+        tabs.forEach((tab,j)=>tab.setAttribute('aria-pressed',j===i));
+        $('#orbit').setAttribute('aria-pressed',orbit);
+        request();
+    }
+    tabs.forEach((tab,i)=>tab.onclick=()=>select(i));
+    inputs.forEach(input=>input.oninput=()=>select(0,orbit));
+    $('#orbit').onclick=()=>select(0,!orbit);
+    $('#reset').onclick=()=>{
+        inputs.forEach(i=>i.value=i.defaultValue);
+        pinned=false;x=homeX*w;y=homeY*h;select(0);
+    };
+    $('#save').onclick=event=>{
+        event.currentTarget.download=['light',smooth?'base':'albedo','normal'][mode]+'.png';
+        event.currentTarget.href=canvas.toDataURL();
+    };
+    function move(e) {
+        if (mode!==0 || (orbit && !e.buttons)) return;
+        const rect=canvas.getBoundingClientRect(), scale=Math.min(rect.width/w,rect.height/h);
+        x=w/2+(e.clientX-rect.left-rect.width/2)/scale;
+        y=h/2+(e.clientY-rect.top-rect.height/2)/scale;
+        select(0);
+    }
+    canvas.onpointermove=e=>{ if (!pinned || e.buttons) move(e); };
+    canvas.onpointerdown=e=>{
+        if (mode!==0) return;
+        pinned=!pinned;
+        move(e);
+    };
+    canvas.onkeydown=e=>{
+        const dir={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0]}[e.key];
+        if (!dir) return;
+        e.preventDefault();
+        pinned=true;
+        x=Math.max(0,Math.min(w,x+dir[0]*unit*3));
+        y=Math.max(0,Math.min(h,y+dir[1]*unit*3));
+        select(0);
+    };
+    select(0);
+}
+start().catch(e=>$('#size').textContent='Ошибка загрузки слоёв · '+e.message);
+</script>
+</html>

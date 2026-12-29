@@ -17,6 +17,25 @@ let current;
 let timer;
 let version = 0;
 let activeTab = 'iso';
+let workspaceState;
+let previewProcess;
+let style = 'pixel-art';
+let palette = 64;
+
+function validAppearance(value) {
+    return ['pixel-art', 'loft', 'maquette'].includes(value?.style) && [32, 64, 128].includes(value.palette);
+}
+
+function styleFlags() {
+    return ['--style', style, '--supersample', '2',
+        ...(style === 'pixel-art' ? ['--palette', String(palette)] : [])];
+}
+
+// Preserve top/front/side output when the document specifies an ortho projection.
+function exportFlags(document) {
+    return furniture.isOrtho(document.getText()) ? [] : styleFlags();
+}
+
 let diagnostics;
 let status;
 let output;
@@ -33,20 +52,27 @@ function config() {
 
 function cliCandidates() {
     const configured = config().executable;
+    const bundled = path.join(__dirname, 'bin', process.platform === 'win32' ? 'iso-scene.exe' : 'iso-scene');
+    if (configured === 'iso-scene' && fs.existsSync(bundled)) return [bundled];
     const fallback = path.join(os.homedir(), '.cargo', 'bin', 'iso-scene');
     return configured === fallback ? [configured] : [configured, fallback];
 }
 
-function runCli(args, cwd) {
+function runCli(args, cwd, token) {
     return new Promise((resolve, reject) => {
         const candidates = cliCandidates();
         const attempt = (index) => {
+            if (token !== undefined && token !== version) {
+                reject(new Error('Предпросмотр отменён'));
+                return;
+            }
             if (index >= candidates.length) {
                 reject(new Error('iso-scene CLI не найден. Установи: cargo install --path crates/scene-cli, ' +
                     'или задай путь в настройке isoScene.executable.'));
                 return;
             }
             const child = cp.spawn(candidates[index], args, { cwd, windowsHide: true });
+            if (token !== undefined) previewProcess = child;
             let stdout = '';
             let stderr = '';
             let started = false;
@@ -58,6 +84,7 @@ function runCli(args, cwd) {
                 else reject(error);
             });
             child.on('close', (code) => {
+                if (previewProcess === child) previewProcess = undefined;
                 if (!started) return;
                 if (code === 0) resolve({ stdout, stderr });
                 else reject(new Error((stderr || stdout || `код ${code}`).trim()));
@@ -101,6 +128,8 @@ async function render(document, tab, token) {
     panel.webview.postMessage({ type: 'status', text: 'Обновление…' });
     if (status) status.text = '$(sync~spin) Scene';
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'iso-preview-'));
+    const runPreview = (args, cwd) => runCli(args, cwd, token);
+    const flags = styleFlags();
     try {
         const source = liveFile(document, dir);
         if (tab === 'iso') {
@@ -109,7 +138,7 @@ async function render(document, tab, token) {
             const stem = path.basename(source, path.extname(source));
             const outDir = path.join(dir, 'rotations');
             fs.rmSync(outDir, { recursive: true, force: true });
-            await runCli(['render', source, '--base', base, '--rotate', '0,90,180,270', '-o', outDir], base);
+            await runPreview(['render', source, '--base', base, '--view', 'iso', ...flags, '--rotate', '0,90,180,270', '-o', outDir], base);
             const images = [0, 90, 180, 270].map(
                 (degrees) => imageData(path.join(outDir, `${stem}-${degrees}.png`))
             );
@@ -117,11 +146,11 @@ async function render(document, tab, token) {
             panel.webview.postMessage({ type: 'render', kind: 'iso', images });
         } else if (['map','fit','materials'].includes(tab)) {
             drafts.bind(file);
-            const prepared = tab === 'materials' ? await drafts.prepare(runCli,dir) : { flags:[] };
-            const scaleFlags = furniture.modelScale(file);
-            const main = await furniture.sheet(runCli, source, base, path.join(dir, 'main'), [...scaleFlags, ...prepared.flags]);
+            const prepared = tab === 'materials' ? await drafts.prepare(runPreview,dir) : { flags:[] };
+            const scaleFlags = [...flags, ...furniture.modelScale(file)];
+            const main = await furniture.sheet(runPreview, source, base, path.join(dir, 'main'), [...scaleFlags, ...prepared.flags]);
             const original = prepared.changes?.size
-                ? await furniture.sheet(runCli, source, base, path.join(dir, 'saved'), scaleFlags) : undefined;
+                ? await furniture.sheet(runPreview, source, base, path.join(dir, 'saved'), scaleFlags) : undefined;
             const sheets = [main];
             const catalog = tab === 'fit' ? furniture.library(file, vscode.workspace.workspaceFolders || []) : { entries: [] };
             if (catalog.dir) {
@@ -129,8 +158,8 @@ async function render(document, tab, token) {
                     if (!catalog.entries.includes(name)) continue;
                     const ref = path.join(catalog.dir, name);
                     if (ref === file) continue;
-                    sheets.push(await furniture.sheet(runCli, ref, path.dirname(ref), path.join(dir, String(sheets.length)),
-                        ['--scale', String(main.manifest.scale)]));
+                    sheets.push(await furniture.sheet(runPreview, ref, path.dirname(ref), path.join(dir, String(sheets.length)),
+                        [...flags, '--scale', String(main.manifest.scale)]));
                 }
             }
             if (token !== version) return;
@@ -141,7 +170,7 @@ async function render(document, tab, token) {
             const animDir = path.join(dir, `${stem}-anim`);
             fs.rmSync(animDir, { recursive: true, force: true });
             fs.mkdirSync(animDir, { recursive: true });
-            await runCli(['animate', source, '--base', base, '-o', animDir], base);
+            await runPreview(['animate', source, '--base', base, '-o', animDir], base);
             const names = fs.readdirSync(animDir, { withFileTypes: true })
                 .filter((entry) => entry.isDirectory())
                 .map((entry) => entry.name)
@@ -155,14 +184,14 @@ async function render(document, tab, token) {
             const images = [];
             for (const view of ['top', 'front', 'side']) {
                 const out = path.join(dir, `view-${view}.png`);
-                await runCli(['render', source, '--base', base, '--view', view, '-o', out], base);
+                await runPreview(['render', source, '--base', base, '--view', view, '-o', out], base);
                 images.push(imageData(out));
             }
             if (token !== version) return;
             panel.webview.postMessage({ type: 'render', kind: 'drawing', images });
         } else {
             const out = path.join(dir, 'model.vox');
-            const result = await runCli(['voxel', source, '--base', base, '-o', out], base);
+            const result = await runPreview(['voxel', source, '--base', base, '-o', out], base);
             const match = result.stdout.match(/\((\d+)x(\d+)x(\d+),\s*(\d+) voxels/);
             const info = match
                 ? `Сетка ${match[1]} × ${match[2]} × ${match[3]}, вокселей: ${match[4]}.`
@@ -182,6 +211,7 @@ async function render(document, tab, token) {
 function schedule(document) {
     clearTimeout(timer);
     const token = ++version;
+    previewProcess?.kill();
     timer = setTimeout(() => {
         if (!panel || !document || document.isClosed) return;
         render(document, activeTab, token);
@@ -193,9 +223,13 @@ function html(nonce, uri, voxUri, furnitureUri) {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">
 <style>
 body{margin:0;background:var(--vscode-editor-background);color:var(--vscode-foreground);font-family:var(--vscode-font-family)}
-nav{display:flex;gap:4px;padding:8px;position:sticky;top:0;background:var(--vscode-editor-background)}
+nav{display:flex;flex-wrap:wrap;z-index:2;gap:4px;padding:8px;position:sticky;top:0;background:var(--vscode-editor-background)}
 button{background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground);border:0;padding:7px 10px;border-radius:6px;cursor:pointer}
 button.active{background:var(--vscode-button-background);color:var(--vscode-button-foreground)}
+#appearance:not([hidden]){display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:4px 8px 8px}
+#appearance label{margin-left:6px}
+#appearance select{padding:5px;border-radius:4px;border:1px solid var(--vscode-dropdown-border,transparent);background:var(--vscode-dropdown-background);color:var(--vscode-dropdown-foreground)}
+body[data-style="maquette"] #iso img,body[data-style="maquette"] #furniture canvas{image-rendering:auto}
 #info{padding:8px;white-space:pre-wrap;color:#9aa0a8}
 img{max-width:100%;image-rendering:pixelated;display:none}
 #iso{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;padding:8px;border-radius:8px;
@@ -245,7 +279,7 @@ nav{flex-wrap:wrap;z-index:2}
 #furniture .pair{display:flex;gap:12px;align-items:end;width:max-content}
 #furniture .pair canvas{background-color:var(--floor-color,#282e31)}
 #furniture .pair .tiles{background-image:repeating-linear-gradient(26.565deg,var(--grout) 0 1px,transparent 1px var(--spacing)),repeating-linear-gradient(-26.565deg,var(--grout) 0 1px,transparent 1px var(--spacing))}
-</style></head><body>
+</style></head><body data-style="${style}" data-palette="${palette}">
 <nav>
   <button data-tab="iso" class="active">Изометрия</button>
   <button data-tab="map">Как на карте</button>
@@ -255,6 +289,14 @@ nav{flex-wrap:wrap;z-index:2}
   <button data-tab="anim">Анимация</button>
   <button data-tab="voxel">Воксели</button>
 </nav>
+<div id="appearance" role="group" aria-label="Стиль изометрии">
+  <button data-style="pixel-art">Pixel Art</button>
+  <button data-style="loft">Loft</button>
+  <button data-style="maquette">Maquette</button>
+  <label>Палитра <select id="palette" aria-label="Палитра">
+    <option value="32">32 цвета</option><option value="64">64 цвета</option><option value="128">128 цветов</option>
+  </select></label>
+</div>
 <div id="info">Загрузка…</div>
 <section id="furniture" hidden></section>
 <div id="iso">
@@ -298,6 +340,7 @@ function start(document) {
             panel.webview.asWebviewUri(vscode.Uri.file(path.join(__dirname, 'media', 'furniture.js'))));
         panel.onDidDispose(() => {
             ++version;
+            previewProcess?.kill();
             drafts.reset();
             panel = undefined;
             current = undefined;
@@ -305,6 +348,12 @@ function start(document) {
         });
         panel.webview.onDidReceiveMessage(async (m) => {
             if (m.type === 'ready') schedule(current);
+            if (m.type === 'appearance' && validAppearance(m)) {
+                style = m.style;
+                palette = m.palette;
+                schedule(current);
+                await workspaceState.update('appearance', { style, palette });
+            }
             if (activeTab === 'materials' && current?.uri.fsPath === m.file && drafts.file === m.file) {
                 const record = drafts.records.get(m.name);
                 if (m.type === 'materialChange' && drafts.change(m.name,m.key,m.value)) schedule(current);
@@ -360,7 +409,7 @@ async function build(document) {
     const source = liveFile(document);
     try {
         const png = path.join(outDir, `${stem}.png`);
-        await runCli(['render', source, '--base', base, '-o', png], base);
+        await runCli(['render', source, '--base', base, ...exportFlags(document), '-o', png], base);
         output.appendLine(png);
         const vox = path.join(outDir, `${stem}.vox`);
         await runCli(['voxel', source, '--base', base, '-o', vox], base);
@@ -413,7 +462,7 @@ async function sprites(document) {
         const result = await runCli([
             'sprites', path.basename(file), '--base', base,
             '--views', views.label, '--pivot', pivot.label,
-            ...furniture.modelScale(file), '--name', stem, '--atlas', '--debug-grid', '-o', outDir
+            ...exportFlags(document), ...furniture.modelScale(file), '--name', stem, '--atlas', '--debug-grid', '-o', outDir
         ], base);
         output.appendLine(result.stdout.trim());
         diagnostics.delete(document.uri);
@@ -613,6 +662,9 @@ function fallbackCompletion(document, position) {
 }
 
 function activate(context) {
+    workspaceState = context.workspaceState;
+    const saved = workspaceState?.get('appearance');
+    if (validAppearance(saved)) ({ style, palette } = saved);
     diagnostics = vscode.languages.createDiagnosticCollection('iso-scene');
     output = vscode.window.createOutputChannel('Iso Scene');
     status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 50);
@@ -738,6 +790,8 @@ function activate(context) {
 }
 
 function deactivate() {
+    ++version;
+    previewProcess?.kill();
     clearTimeout(timer);
     const client = lsp;
     lsp = undefined;

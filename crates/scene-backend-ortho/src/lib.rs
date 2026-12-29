@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use scene_core::{CompiledObject, Instance, Primitive, SceneGraph};
-use scene_render::{Framebuffer, MeshFace, Palette, Shape, builtin, primitive_faces};
+use scene_render::{Framebuffer, MeshFace, Palette, Shape, builtin};
 use scene_syntax::Diagnostic;
 use scene_syntax::ast::{Background, RenderKind};
 
@@ -350,8 +350,9 @@ fn collect_faces(
                 points,
                 normal,
                 outline,
-            } in primitive_faces(&part.primitive)
+            } in scene_render::mesh::surface_faces(&part.primitive, palette.edge_radius)
             {
+                let normal = instance.world_normal(normal);
                 let points = points
                     .into_iter()
                     .map(|point| world_point(point, instance))

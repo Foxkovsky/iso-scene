@@ -30,7 +30,7 @@ needed, update the spec and grammar first, then the code.
 - Keep it blazing fast: follow "Performance" below; never merge a measured
   slowdown without saying why in the commit message.
 - Keep changes inside this repository. The older Python project at
-  `~/Документы/PixelArt/Изометрия` is a reference/oracle and must not be edited.
+  `~/Проекты/Графика/PixelArt/Изометрия` is a reference/oracle and must not be edited.
 
 ## Build and verify
 

@@ -230,6 +230,10 @@ pub struct SheetOptions {
     pub animations: Vec<AnimationSpec>,
     /// Tile width used for the Tiled `tileoffset`, when known.
     pub tile_width: Option<u32>,
+    /// Raster style: flat pixel art or the smooth maquette renderer.
+    pub style: scene_backend_iso::Style,
+    /// Supersampling factor of the maquette style; ignored by the pixel style.
+    pub supersample: u32,
     /// Scene lighting for the sprites; the default keeps flat reference tones.
     pub light: scene_render::material::Light,
     /// Scene contact-shadow style; the default keeps the baked shadow.

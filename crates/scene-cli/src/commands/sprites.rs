@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use scene_backend_iso::{MAX_SUPERSAMPLE, Style};
 use scene_export_sprites::{AnimationSpec, Pivot, Projection, SheetObject, SheetOptions};
 
 use crate::common::{Args, Parsed, failed, project_root_for, read, report, usage};
@@ -21,6 +22,11 @@ fn run(args: Vec<String>) -> Parsed<ExitCode> {
     let scale_inferred = flags.scale.is_none() && inputs.scale.is_none();
     let scale = flags.scale.or(inputs.scale).unwrap_or(16);
     let projection = flags.projection.or(inputs.projection).unwrap_or_default();
+    if flags.style != Style::Pixel && projection != Projection::Iso {
+        return Err(usage(
+            "pixel-art, loft and maquette are only available for the iso projection",
+        ));
+    }
     // Iso cells are twice as wide as they are tall; orthographic top/front/side
     // cells are square, so a Tiled tile is `scale` wide there.
     let tile_width = flags.tile_width.or_else(|| match projection {
@@ -35,6 +41,10 @@ fn run(args: Vec<String>) -> Parsed<ExitCode> {
             .views
             .clone()
             .unwrap_or_else(|| vec![0.0, 90.0, 180.0, 270.0]),
+        style: flags.style,
+        supersample: flags
+            .supersample
+            .unwrap_or_else(|| flags.style.supersample()),
         pivot: flags.pivot,
         shadow: flags.shadow,
         padding: flags.padding,
@@ -154,6 +164,8 @@ struct Flags {
     atlas: bool,
     max_rows: Option<u32>,
     projection: Option<Projection>,
+    style: Style,
+    supersample: Option<u32>,
     base: Option<PathBuf>,
     animations: Vec<AnimationDraft>,
 }
@@ -179,11 +191,14 @@ fn parse(args: Vec<String>) -> Parsed<Flags> {
         atlas: false,
         max_rows: None,
         projection: None,
+        style: Style::Pixel,
+        supersample: None,
         base: None,
         animations: Vec::new(),
     };
     // Animation flags apply to the latest `--animation`; flags given before
     // the first one apply to the first.
+    let mut palette = None;
     let mut current = AnimationDraft::default();
     let mut args = Args::new(args);
     while let Some(argument) = args.next() {
@@ -248,6 +263,19 @@ fn parse(args: Vec<String>) -> Parsed<Flags> {
                     Projection::parse(&value)
                         .ok_or_else(|| usage("`--projection` must be iso, top, front or side"))?,
                 );
+            }
+            "--palette" => palette = Some(args.value("--palette")?),
+            "--style" => {
+                let value = args.value("--style")?;
+                flags.style = Style::parse(&value)
+                    .ok_or_else(|| usage("`--style` must be pixel, pixel-art, loft or maquette"))?;
+            }
+            "--supersample" => {
+                flags.supersample = Some(args.parse(
+                    "--supersample",
+                    |n: &u32| (1..=MAX_SUPERSAMPLE).contains(n),
+                    |value| format!("invalid supersample `{value}`; use 1..={MAX_SUPERSAMPLE}"),
+                )?);
             }
             "--max-rows" => {
                 flags.max_rows = Some(args.parse(
@@ -364,6 +392,10 @@ fn parse(args: Vec<String>) -> Parsed<Flags> {
         }
     }
     scene_export_sprites::validate_name(&flags.name).map_err(usage)?;
+    flags.style = flags
+        .style
+        .with_palette(palette.as_deref())
+        .map_err(usage)?;
     Ok(flags)
 }
 

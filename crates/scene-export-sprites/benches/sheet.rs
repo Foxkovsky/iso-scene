@@ -23,6 +23,8 @@ fn options(name: &str, views: u32, scale: u32) -> SheetOptions {
             .map(|step| f64::from(step) * 360.0 / f64::from(views))
             .collect(),
         pivot: Pivot::Front,
+        style: scene_backend_iso::Style::Pixel,
+        supersample: 4,
         shadow: true,
         padding: 0,
         debug_grid: false,

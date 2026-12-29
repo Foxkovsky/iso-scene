@@ -46,6 +46,65 @@ pub fn primitive_faces(primitive: &Primitive) -> Vec<MeshFace> {
     }
 }
 
+/// Round the edges of an unchamfered box without changing its footprint.
+/// Face grids share the same samples at seams. Suppress the internal wireframe.
+#[must_use]
+pub fn surface_faces(primitive: &Primitive, radius: f64) -> Vec<MeshFace> {
+    if radius <= 0.0 || !radius.is_finite() {
+        return primitive_faces(primitive);
+    }
+    let (at, size, offset) = match *primitive {
+        Primitive::Box {
+            at,
+            size,
+            bevel: 0.0,
+        } => (at, size, [0.0; 2]),
+        Primitive::SlantBox { at, size, offset } => (at, size, offset),
+        _ => return primitive_faces(primitive),
+    };
+    let r = size.iter().fold(radius, |a, b| a.min(b * 0.5));
+    if r <= 0.0 {
+        return primitive_faces(primitive);
+    }
+    let grid = size.map(|s| [0.0, r * 0.5, r, s - r, s - r * 0.5, s]);
+    let mut faces = Vec::with_capacity(150);
+    for axis in 0..3 {
+        let u = (axis + 1) % 3;
+        let v = (axis + 2) % 3;
+        for side in [0, 5] {
+            let vertex = |i: usize, j: usize| {
+                let mut p = [0.0; 3];
+                p[axis] = grid[axis][side];
+                p[u] = grid[u][i];
+                p[v] = grid[v][j];
+                let center: [f64; 3] = std::array::from_fn(|k| p[k].clamp(r, size[k] - r));
+                let delta: [f64; 3] = std::array::from_fn(|k| p[k] - center[k]);
+                let scale = r / delta.iter().map(|x| x * x).sum::<f64>().sqrt();
+                let mut q: [f64; 3] = std::array::from_fn(|k| center[k] + delta[k] * scale);
+                for k in 0..2 {
+                    q[k] += offset[k] * (q[2] / size[2]);
+                }
+                std::array::from_fn(|k| at[k] + q[k])
+            };
+            for i in 0..5 {
+                for j in 0..5 {
+                    let mut points = vec![
+                        vertex(i, j),
+                        vertex(i + 1, j),
+                        vertex(i + 1, j + 1),
+                        vertex(i, j + 1),
+                    ];
+                    if side == 0 {
+                        points.reverse();
+                    }
+                    add_face(&mut faces, points, false);
+                }
+            }
+        }
+    }
+    faces
+}
+
 fn box_faces(at: [f64; 3], size: [f64; 3]) -> Vec<MeshFace> {
     let [x, y, z] = at;
     let [w, d, h] = size;
@@ -150,9 +209,9 @@ fn sphere_faces(at: [f64; 3], radius: f64) -> Vec<MeshFace> {
             let lon1 = 2.0 * PI * (segment + 1) as f64 / SEGMENTS as f64;
             let points = vec![
                 sphere_point(at, radius, lat0, lon0),
-                sphere_point(at, radius, lat1, lon0),
-                sphere_point(at, radius, lat1, lon1),
                 sphere_point(at, radius, lat0, lon1),
+                sphere_point(at, radius, lat1, lon1),
+                sphere_point(at, radius, lat1, lon0),
             ];
             add_face(&mut faces, points, false);
         }
@@ -223,7 +282,7 @@ fn ramp_faces(at: [f64; 3], size: [f64; 2], rise: [f64; 2]) -> Vec<MeshFace> {
 fn prism_faces(bottom: &[[f64; 3]], top: &[[f64; 3]], outline: bool) -> Vec<MeshFace> {
     let mut faces = Vec::new();
     add_face(&mut faces, top.to_vec(), outline);
-    add_face(&mut faces, bottom.to_vec(), outline);
+    add_face(&mut faces, bottom.iter().rev().copied().collect(), outline);
     for index in 0..bottom.len() {
         let next = (index + 1) % bottom.len();
         add_face(
@@ -257,4 +316,49 @@ fn normal(points: &[[f64; 3]]) -> [f64; 3] {
         normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
     }
     normal
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Primitive, primitive_faces};
+
+    #[test]
+    fn rounds_only_when_requested_and_keeps_normals_outward() {
+        let block = Primitive::Box {
+            at: [-2.0, -3.0, -1.0],
+            size: [4.0, 6.0, 2.0],
+            bevel: 0.0,
+        };
+        assert_eq!(super::surface_faces(&block, 0.0), primitive_faces(&block));
+        let faces = super::surface_faces(&block, 10.0);
+        assert!(faces.len() > 6);
+        for face in faces {
+            for [x, y, z] in face.points {
+                assert!(x.abs() <= 2.0 && y.abs() <= 3.0 && z.abs() <= 1.0);
+                let [a, b, c] = face.normal;
+                assert!(a * x + b * y + c * z > 0.0);
+            }
+        }
+    }
+
+    #[test]
+    fn sphere_normals_point_outward() {
+        let center = [3.0, -2.0, 5.0];
+        let sphere = Primitive::Sphere {
+            at: center,
+            radius: 2.0,
+        };
+        let faces = primitive_faces(&sphere);
+        assert_eq!(faces.len(), 8 * 16);
+        for face in faces {
+            let dot = face
+                .normal
+                .into_iter()
+                .zip(face.points[0])
+                .zip(center)
+                .map(|((n, p), c)| n * (p - c))
+                .sum::<f64>();
+            assert!(dot > 0.0);
+        }
+    }
 }

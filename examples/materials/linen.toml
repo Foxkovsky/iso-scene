@@ -1,0 +1,7 @@
+color = "#BD7351"
+roughness = 0.94
+edge_radius = 0.12
+[texture]
+type = "fabric"
+strength = 0.025
+scale = 0.2

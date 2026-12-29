@@ -419,6 +419,14 @@ impl Instance {
         [x + self.at[0], y + self.at[1], point[2] + self.at[2]]
     }
 
+    /// Transform a direction without the translation of the footprint or anchor.
+    #[must_use]
+    pub fn world_normal(&self, [x, y, z]: [f64; 3]) -> [f64; 3] {
+        let (x, y) = rotate_degrees(x, y, self.angle);
+        let (x, y) = rotate_xy(x, y, 0.0, 0.0, self.rotation);
+        [x, y, z]
+    }
+
     /// World point back to object-local space.
     #[must_use]
     pub fn to_local(&self, point: [f64; 3]) -> [f64; 3] {

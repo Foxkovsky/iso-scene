@@ -86,6 +86,8 @@ pub struct Palette {
     /// Outline thickness in screen pixels; the reference is 1.
     pub outline_width: f64,
     pub inner_outline_strength: f64,
+    /// Optional rounding for box and slantbox surfaces in model units.
+    pub edge_radius: f64,
 }
 
 /// Scene lighting: the sun position and the ambient floor.
@@ -129,6 +131,15 @@ impl Light {
     /// keep their pixels.
     #[must_use]
     pub fn face_factor(self, normal: [f64; 3]) -> f64 {
+        // Mesh normals from Newell's method scale with polygon area.
+        if self == Self::default() {
+            return 1.0;
+        }
+        let length = normal.iter().map(|n| n * n).sum::<f64>().sqrt();
+        if length == 0.0 {
+            return 1.0;
+        }
+        let normal = normal.map(|n| n / length);
         let reference = Self::default().lambert(normal);
         if reference <= 1e-6 {
             return 1.0;
@@ -192,6 +203,7 @@ fn palette(top: [u8; 3], right: [u8; 3], left: [u8; 3], line: [u8; 3]) -> Palett
         specular: 0.0,
         outline_width: 1.0,
         inner_outline_strength: 1.0,
+        edge_radius: 0.0,
     }
 }
 
@@ -329,6 +341,13 @@ pub fn load(path: &Path) -> Result<Palette, String> {
             .filter(|n| (0.0..=1.0).contains(n))
             .ok_or("inner_outline_strength must be a number in 0..=1")?;
         palette.inner_outline_strength = n;
+    }
+    if let Some(value) = table.get("edge_radius") {
+        palette.edge_radius = value
+            .as_float()
+            .or_else(|| value.as_integer().map(|n| n as f64))
+            .filter(|n| (0.0..=1_000_000.0).contains(n))
+            .ok_or("edge_radius must be a number in 0..=1000000")?;
     }
     palette.texture = parse_texture(table.get("texture"), path.parent())?;
     palette.emission = match table.get("emission").and_then(toml::Value::as_str) {
@@ -483,6 +502,7 @@ fn tone_pair(base: [u8; 3], line: [u8; 3]) -> Palette {
         specular: 0.0,
         outline_width: 1.0,
         inner_outline_strength: 1.0,
+        edge_radius: 0.0,
     }
 }
 
@@ -664,6 +684,18 @@ mod light_tests {
             ([0.0, 1.0, 0.0], palette.left),
         ] {
             assert_eq!(apply_light(tone, normal, &palette, light), tone);
+        }
+    }
+
+    #[test]
+    fn diffuse_response_is_independent_of_face_area() {
+        let light = Light {
+            sun: [60.0, 30.0],
+            ambient: 0.25,
+        };
+        let factor = light.face_factor([0.0, 0.0, 1.0]);
+        for area in [0.01, 14_000.0] {
+            assert!((light.face_factor([0.0, 0.0, area]) - factor).abs() < 1e-10);
         }
     }
 

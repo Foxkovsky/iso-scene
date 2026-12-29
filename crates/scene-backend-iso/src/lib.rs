@@ -17,11 +17,22 @@ use std::sync::Arc;
 
 use rayon::prelude::*;
 use scene_core::{CompiledObject, Instance, Primitive, SceneGraph, rotate_xy};
+mod maquette;
+pub use maquette::{loft_layers, render_loft, render_loft_sprite};
+mod pixelart;
+pub use pixelart::{PixelPalette, pixel_art_layers, render_pixel_art};
+mod relight;
 mod shadows;
 
+pub use relight::{RenderPass, render_pass};
+
+pub use maquette::{
+    MAX_SUPERSAMPLE, MaquetteOptions, maquette_layers, render_lit_sprite, render_maquette,
+    render_maquette_sprite, render_voxel_maquette,
+};
+
 use scene_render::{
-    Framebuffer, ImageMap, MeshFace, Palette, Shape, Texture, builtin, primitive_faces, read_png,
-    region_of,
+    Framebuffer, ImageMap, MeshFace, Palette, Shape, Texture, builtin, read_png, region_of,
 };
 use scene_syntax::Diagnostic;
 use scene_syntax::ast::{Background, RenderKind};
@@ -38,6 +49,72 @@ const MARGIN: f64 = 2.0;
 /// Depth lift for flat decals, in blocks. The decal sits exactly on its wall;
 /// the bias keeps the z-buffer from rejecting it as coplanar.
 const DECAL_BIAS: f64 = 0.01;
+
+/// Raster style of the isometric backend.
+///
+/// [`Style::Pixel`] is the original flat pixel-art renderer and the default.
+/// [`Style::Maquette`] is the opt-in smooth renderer in [`render_maquette`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Style {
+    /// Flat pixel art with hard one-pixel inks.
+    #[default]
+    Pixel,
+    /// Lit pixel art with a fixed set of colour ramps.
+    PixelArt(PixelPalette),
+    /// Native ink contours and warm, stepped illumination.
+    Loft,
+    /// Supersampled matte render with soft shadows and ambient occlusion.
+    Maquette,
+}
+
+impl Style {
+    /// Parse a command-line style name.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "pixel" => Some(Self::Pixel),
+            "pixel-art" => Some(Self::PixelArt(PixelPalette::default())),
+            "loft" => Some(Self::Loft),
+            "maquette" => Some(Self::Maquette),
+            _ => None,
+        }
+    }
+
+    /// Apply a palette override after parsing the style, in either flag order.
+    /// # Errors
+    /// The override is only valid for pixel-art.
+    pub fn with_palette(self, palette: Option<&str>) -> Result<Self, &'static str> {
+        match (self, palette) {
+            (_, None) => Ok(self),
+            (Self::PixelArt(_), Some("32")) => Ok(Self::PixelArt(PixelPalette::Compact)),
+            (Self::PixelArt(_), Some("64")) => Ok(Self::PixelArt(PixelPalette::Classic)),
+            (Self::PixelArt(_), Some("128")) => Ok(Self::PixelArt(PixelPalette::Extended)),
+            (Self::PixelArt(_), _) => Err("palette must be 32, 64 or 128"),
+            _ => Err("palette requires the pixel-art style"),
+        }
+    }
+
+    /// Default lighting samples per axis.
+    #[must_use]
+    pub fn supersample(self) -> u32 {
+        if matches!(self, Self::PixelArt(_) | Self::Loft) {
+            2
+        } else {
+            4
+        }
+    }
+
+    /// Name used on the command line and in the manifest.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Pixel => "pixel",
+            Self::PixelArt(_) => "pixel-art",
+            Self::Loft => "loft",
+            Self::Maquette => "maquette",
+        }
+    }
+}
 
 /// Project a world point to isometric screen coordinates.
 ///
@@ -367,7 +444,7 @@ impl Prepared {
 fn prepare(scene: &SceneGraph, margin: f64) -> Result<Prepared, Diagnostic> {
     let mut images = BTreeMap::new();
     preload_decals(scene, &mut images)?;
-    prepare_with(scene, margin, &images)
+    prepare_with(scene, margin, &images, RenderPass::Lit)
 }
 
 /// Floor dimensions from the canvas or scene bounds, when a floor is set.
@@ -399,6 +476,7 @@ fn prepare_with(
     scene: &SceneGraph,
     margin: f64,
     images: &BTreeMap<PathBuf, Arc<Image>>,
+    pass: RenderPass,
 ) -> Result<Prepared, Diagnostic> {
     if scene.render != RenderKind::Iso {
         return Err(error(
@@ -408,7 +486,24 @@ fn prepare_with(
     }
 
     let palettes = load_palettes(scene)?;
-    let faces = collect_faces(scene, &palettes, Some(images))?;
+    let mut faces = collect_faces(scene, &palettes, Some(images), pass)?;
+    if pass != RenderPass::Lit {
+        for face in &mut faces {
+            face.texture_tint = [255; 3];
+            if pass == RenderPass::Normal {
+                face.texture = None;
+                if face.image.is_some() {
+                    face.color = relight::encode(maquette::face_normal(&face.points));
+                }
+                // Ink spans adjacent faces. Give a shared edge one stable normal
+                // regardless of which face draws the line first.
+                face.line = [128, 128, 255];
+                if face.inner_strength > 0.0 {
+                    face.inner_strength = 1.0;
+                }
+            }
+        }
+    }
     let scale = f64::from(scene.scale);
     let glow_margin = if faces.iter().any(|face| face.glow > 0) {
         scene.halo.radius.max(0.0)
@@ -480,7 +575,7 @@ fn prepare_with(
                         image: Arc::clone(&decal.image),
                         uv: [decal.uv[0], decal.uv[index], decal.uv[index + 1]],
                         repeat: false,
-                        tint: [255, 255, 255],
+                        tint: face.color,
                         opaque: false,
                         glow: decal.glow,
                     })
@@ -540,7 +635,7 @@ fn prepare_with(
         }
     }
     let shadow_alpha = cast_shadow_alpha(scene);
-    if shadow_alpha > 0 && floor_extent(scene).is_some() {
+    if pass == RenderPass::Lit && shadow_alpha > 0 && floor_extent(scene).is_some() {
         for (owner, polygon) in shadows::cast_shadows(scene) {
             let projected: Vec<[f64; 3]> = polygon
                 .iter()
@@ -567,7 +662,14 @@ fn prepare_with(
         background,
         shapes,
         owners,
-        halo: scene.halo,
+        halo: if pass == RenderPass::Lit {
+            scene.halo
+        } else {
+            scene_core::Halo {
+                radius: 0.0,
+                strength: 0.0,
+            }
+        },
     })
 }
 
@@ -704,7 +806,7 @@ pub fn prepare_frames(
         .map(|angle| {
             let mut frame = scene.clone();
             frame.instances[index].angle = *angle;
-            prepare_with(&frame, MARGIN, &images)
+            prepare_with(&frame, MARGIN, &images, RenderPass::Lit)
         })
         .collect();
     Ok(Frames {
@@ -751,7 +853,7 @@ pub fn render_svg(scene: &SceneGraph) -> Result<String, Diagnostic> {
     }
 
     let palettes = load_palettes(scene)?;
-    let faces = collect_faces(scene, &palettes, None)?;
+    let faces = collect_faces(scene, &palettes, None, RenderPass::Lit)?;
     let scale = f64::from(scene.scale);
     let (width, height, origin) = scene_size(scene, &faces, MARGIN)?;
     let order = order_faces(&faces, scale);
@@ -1166,6 +1268,7 @@ fn collect_faces(
     scene: &SceneGraph,
     palettes: &BTreeMap<String, Palette>,
     images: Option<&BTreeMap<PathBuf, Arc<Image>>>,
+    pass: RenderPass,
 ) -> Result<Vec<Face>, Diagnostic> {
     let light = scene_render::material::Light {
         sun: scene.sun,
@@ -1233,8 +1336,9 @@ fn collect_faces(
                 points,
                 normal,
                 outline,
-            } in primitive_faces(&part.primitive)
+            } in scene_render::mesh::surface_faces(&part.primitive, palette.edge_radius)
             {
+                let normal = instance.world_normal(normal);
                 let points: Vec<[f64; 3]> = points
                     .into_iter()
                     .map(|point| world_point(point, instance))
@@ -1243,7 +1347,7 @@ fn collect_faces(
                 faces.push(Face {
                     points,
                     normal,
-                    color: iso_color(&normal, &palette, light),
+                    color: pass.color(normal, &palette, light),
                     line: palette.line,
                     line_width: palette.outline_width,
                     inner_strength: palette.inner_outline_strength,
@@ -1288,7 +1392,7 @@ fn collect_faces(
                 [0.0, depth, 0.0],
             ],
             normal,
-            color: iso_color(&normal, &palette, light),
+            color: pass.color(normal, &palette, light),
             line: palette.line,
             line_width: palette.outline_width,
             inner_strength: palette.inner_outline_strength,

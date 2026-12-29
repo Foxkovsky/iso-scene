@@ -3,14 +3,22 @@
 const fs = require('fs');
 const path = require('path');
 
+function directivesOnly(text) {
+    return text
+        .replace(/"(?:\\.|[^"\\])*"|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ' ');
+}
+
+function isOrtho(text) {
+    return /\brender\s+(?:top|front|side)\s*;/.test(directivesOnly(text));
+}
+
 // A model has no export scale of its own. Furniture libraries ship a sibling
 // scene with its intended scale. Use it for both the panel and sprite command.
 function modelScale(file) {
     if (!file.endsWith('.model')) return [];
     const scene = file.slice(0, -6) + '.scene';
     if (!fs.existsSync(scene)) return [];
-    const directives = fs.readFileSync(scene, 'utf8')
-        .replace(/"(?:\\.|[^"\\])*"|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ' ');
+    const directives = directivesOnly(fs.readFileSync(scene, 'utf8'));
     const scale = directives.match(/\bscale\s+(\d+)\s*;/);
     return scale ? ['--scale', scale[1]] : [];
 }
@@ -46,7 +54,7 @@ async function sheet(run, source, base, dir, scaleArgs) {
     return { manifest, inspection, images };
 }
 
-module.exports = { modelScale, library, sheet };
+module.exports = { isOrtho, modelScale, library, sheet };
 
 // Drafts are scoped to one preview document. The compiler resolves aliases
 // and parses TOML; only the host keeps editable paths and original snapshots.

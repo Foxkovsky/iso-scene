@@ -21,6 +21,7 @@ function fakeVscode(dir) {
         (listeners[name] ||= []).push(listener);
         return { dispose() {} };
     };
+    const commands = {};
     const providers = {};
     const diagnostics = new Map();
     class Range {
@@ -79,9 +80,12 @@ function fakeVscode(dir) {
             onDidChangeActiveTextEditor: on('editor'),
             activeTextEditor: undefined
         },
-        commands: { registerCommand: () => ({ dispose() {} }) }
+        commands: { registerCommand: (id, command) => {
+            commands[id] = command;
+            return { dispose() {} };
+        } }
     };
-    return { vscode, listeners, providers, diagnostics };
+    return { vscode, listeners, providers, diagnostics, commands };
 }
 
 function document(file, text, version = 1) {
@@ -114,9 +118,13 @@ test('the extension forwards documents to iso-scene lsp and converts its answers
     };
     require.cache.vscode = { id: 'vscode', filename: 'vscode', loaded: true, exports: fake.vscode };
     const extension = require('../extension');
-    extension.activate({ subscriptions: [] });
+    const state = new Map([['appearance', { style: 'maquette', palette: 128 }]]);
+    extension.activate({ subscriptions: [], workspaceState: {
+        get: key => state.get(key), update: (key, value) => state.set(key, value)
+    } });
     try {
         await check(fake, dir, file);
+        await checkPreview(fake, state, file);
     } finally {
         // Stop the server even when a check fails, or the test never ends.
         await extension.deactivate();
@@ -156,4 +164,48 @@ async function check(fake, dir, file) {
     const symbols = await fake.providers.symbols.provideDocumentSymbols(model);
     assert.deepStrictEqual(symbols.map((symbol) => [symbol.name, symbol.detail]), [['desk', 'object desk (5, 2)']]);
     assert.strictEqual(symbols[0].selectionRange.sl, 1);
+}
+
+async function checkPreview(fake, state, file) {
+    const { vscode, commands } = fake;
+    const renders = [];
+    let receive, close;
+    const webview = {
+        asWebviewUri: uri => uri,
+        onDidReceiveMessage: handler => { receive = handler; },
+        postMessage: message => { if (message.type === 'render') renders.push(message); }
+    };
+    vscode.window.createWebviewPanel = () => ({
+        webview, onDidDispose: handler => { close = handler; }
+    });
+    const text = 'version 1; include "desk.model"; render iso; scale 8; place desk at (0,0,0);';
+    vscode.window.activeTextEditor = { document: document(file, text) };
+    commands['isoScene.preview']();
+    try {
+        assert.match(webview.html, /<body data-style="maquette" data-palette="128">/);
+        await receive({ type: 'ready' });
+        const smooth = await until(() => renders.shift());
+        assert.strictEqual(smooth.images.length, 4);
+        assert.match(webview.html, /data-style="loft">Loft/);
+        await receive({ type: 'appearance', style: 'loft', palette: 128 });
+        const loft = await until(() => renders.shift());
+        assert.strictEqual(loft.images.length, 4);
+        assert.notDeepStrictEqual(loft.images, smooth.images);
+        assert.deepStrictEqual(state.get('appearance'), { style: 'loft', palette: 128 });
+        await receive({ type: 'appearance', style: 'pixel-art', palette: 32 });
+        const pixel = await until(() => renders.shift());
+        assert.notDeepStrictEqual(pixel.images, smooth.images);
+        assert.notDeepStrictEqual(pixel.images, loft.images);
+        await receive({ type: 'appearance', style: 'pixel-art', palette: 128 });
+        const extended = await until(() => renders.shift());
+        assert.notDeepStrictEqual(pixel.images, extended.images);
+        await receive({ type: 'appearance', style: 'pixel-art', palette: 5 });
+        assert.deepStrictEqual(state.get('appearance'), { style: 'pixel-art', palette: 128 });
+        await receive({ type: 'tab', tab: 'map' });
+        const mapped = await until(() => renders.shift());
+        assert.strictEqual(mapped.sheets[0].manifest.sprites.length, 4);
+        await receive({ type: 'appearance', style: 'maquette', palette: 128 });
+        const changed = await until(() => renders.shift());
+        assert.notDeepStrictEqual(changed.sheets[0].images, mapped.sheets[0].images);
+    } finally { close(); }
 }

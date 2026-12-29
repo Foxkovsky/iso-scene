@@ -68,7 +68,7 @@ JSON-RPC message per line). Tools:
 | `check` | parse and evaluate a `.scene`, `.model` or `.walls`; `ok` with a summary (instances, bounds, animations) or the first error as `file:line:column: error[CODE]: message` |
 | `render` | render to PNG (`view`: iso, top, front, side; `rotate`: one angle, or `rotations`: a list rendered into a directory in one call) and **return the images**, so the agent looks at what it built |
 | `export` | `tiled` (with optional `walls`, `tile_layer`, `wall_order`), `voxel` or `animate` |
-| `sprites` | pack the objects of one `.scene`/`.model`: `views` or `angles`, `scale`, `projection`, `pivot`, `atlas`, `shadow`, `out`, `name` |
+| `sprites` | pack the objects of one `.scene`/`.model`: `views` or `angles`, `scale`, `projection`, `pivot`, `style`, `palette` (32/64/128 for `pixel-art`), `supersample`, `atlas`, `shadow`, `out`, `name` |
 | `import` | restore a Tiled map as a `.scene`, its `.walls` and the `.model` files: `models`, `layers`, `scale`, `cell`, `out`, `name` |
 | `help` | one section of the spec by topic; without one, the topic list |
 | `limits` | every limit and its error code |

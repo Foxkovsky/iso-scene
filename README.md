@@ -92,9 +92,24 @@ iso-scene render crate.scene -o crate.png          # PNG
 iso-scene render crate.scene -o crate.svg          # SVG
 iso-scene render crate.scene --view top -o top.png # orthographic view
 iso-scene render crate.scene --rotate 90 -o side.png # another isometric side
+iso-scene render crate.scene --style pixel-art --palette 64 -o crate-pixel.png # 32 / 64 / 128
+iso-scene render crate.scene --style loft -o crate-loft.png # warm light and pixel outlines
+iso-scene render crate.scene --style maquette -o crate-maquette.png # smooth maquette style
+iso-scene render crate.scene --style maquette --voxel 2 -o crate-voxel.png # voxel maquette
 ```
 
 Then look at the image, change one thing, and render again.
+
+For dynamic 2D lighting, open the generated HTML in a browser and move
+the light with the pointer. Click to lock the position. The two PNG passes
+provide matching sprite textures for a [game shader](docs/backends.md#sprite-relighting).
+
+```bash
+iso-scene render crate.scene -o light.html
+iso-scene render examples/cushion.scene --style maquette --supersample 2 -o soft.html
+iso-scene render crate.scene --pass albedo -o albedo.png
+iso-scene render crate.scene --pass normal -o normal.png
+```
 
 ## The language at a glance
 

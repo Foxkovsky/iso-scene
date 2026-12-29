@@ -28,9 +28,48 @@ fn brick_wall(rows: u32, columns: u32) -> CompiledObject {
 }
 
 fn benches(c: &mut Criterion) {
+    let cushion = scene("cushion.scene");
+    c.bench_function("render/cushion", |b| {
+        b.iter(|| scene_backend_iso::render(&cushion).expect("renders"));
+    });
+    c.bench_function("maquette/cushion-layers", |b| {
+        b.iter(|| {
+            scene_backend_iso::maquette_layers(
+                &cushion,
+                scene_backend_iso::MaquetteOptions { supersample: 1 },
+            )
+            .expect("renders")
+        });
+    });
+    c.bench_function("pixel-art/cushion", |b| {
+        b.iter(|| {
+            scene_backend_iso::render_pixel_art(
+                &cushion,
+                scene_backend_iso::MaquetteOptions { supersample: 2 },
+                scene_backend_iso::PixelPalette::Classic,
+            )
+            .expect("renders")
+        });
+    });
+    c.bench_function("loft/cushion", |b| {
+        b.iter(|| {
+            scene_backend_iso::render_loft(
+                &cushion,
+                scene_backend_iso::MaquetteOptions { supersample: 2 },
+            )
+            .expect("renders")
+        });
+    });
     let classroom = scene("classroom.scene");
     c.bench_function("render/classroom", |b| {
         b.iter(|| scene_backend_iso::render(&classroom).expect("renders"));
+    });
+
+    c.bench_function("relight/normal", |b| {
+        b.iter(|| {
+            scene_backend_iso::render_pass(&classroom, scene_backend_iso::RenderPass::Normal)
+                .expect("renders")
+        });
     });
 
     let materials = classroom.materials.clone();
@@ -51,6 +90,23 @@ fn benches(c: &mut Criterion) {
         b.iter(|| {
             scene_backend_iso::render_object_sprite_at(&chair, 90, 0.0, 128, &materials)
                 .expect("renders")
+        });
+    });
+
+    c.bench_function("maquette/chair@8-ss4", |b| {
+        b.iter(|| {
+            scene_backend_iso::render_maquette_sprite(
+                &chair,
+                90,
+                0.0,
+                8,
+                &materials,
+                true,
+                scene_render::material::Light::default(),
+                scene_core::Shadow::default(),
+                scene_backend_iso::MaquetteOptions { supersample: 4 },
+            )
+            .expect("renders")
         });
     });
 

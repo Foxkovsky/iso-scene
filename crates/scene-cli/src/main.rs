@@ -61,6 +61,12 @@ pub(crate) fn print_help() {
     println!("  check <file>    parse and evaluate a .model, .scene or .walls file");
     println!("  eval <file>     parse and evaluate to a scene graph");
     println!("  render <file>   render a .scene to PNG (iso or ortho); -o out.svg writes iso SVG");
+    println!(
+        "                  --pass lit|albedo|normal for pixel iso, -o light.html for interactive lighting"
+    );
+    println!(
+        "  render/sprites  --style pixel|pixel-art|loft|maquette, --palette 32|64|128 (pixel-art), --supersample 1..4"
+    );
     println!("                  --view iso|top|front|side, --rotate 0|90|180|270[,0,90,...]");
     println!(
         "                  (several rotations write <stem>-<angle>.png into --out, a directory)"

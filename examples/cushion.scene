@@ -1,0 +1,10 @@
+version 1;
+material linen = "materials/linen.toml";
+object cushion (1, 1) {
+    box at (0, 0, 0) size (1, 1, 0.26) material linen;
+    slantbox at (0, 0.18, 0.26) size (1, 0.25, 0.8) offset (0, -0.18) material linen;
+}
+render iso;
+scale 64;
+background transparent;
+place cushion at (0, 0, 0);

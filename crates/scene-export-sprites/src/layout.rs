@@ -2,7 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use scene_backend_iso::{Sprite, render_object_sprite_with_light};
+use scene_backend_iso::{
+    MaquetteOptions, Sprite, Style, render_lit_sprite, render_object_sprite_with_light,
+};
 use scene_core::CompiledObject;
 use scene_render::{Image, composite_over, write_png};
 use scene_syntax::Diagnostic;
@@ -196,18 +198,57 @@ pub(crate) fn render_cell(
     materials: &std::collections::BTreeMap<String, PathBuf>,
 ) -> Result<Sprite, Diagnostic> {
     match options.projection.ortho() {
-        None => render_object_sprite_with_light(
-            object,
-            rotation,
-            angle,
-            options.scale,
-            materials,
-            options.shadow,
-            options.light,
-            options.shadow_style,
-            options.halo,
-        ),
+        None => match options.style {
+            Style::Pixel => render_object_sprite_with_light(
+                object,
+                rotation,
+                angle,
+                options.scale,
+                materials,
+                options.shadow,
+                options.light,
+                options.shadow_style,
+                options.halo,
+            ),
+            Style::Loft => scene_backend_iso::render_loft_sprite(
+                object,
+                rotation,
+                angle,
+                options.scale,
+                materials,
+                options.shadow,
+                options.light,
+                options.shadow_style,
+                MaquetteOptions {
+                    supersample: options.supersample,
+                },
+            ),
+            Style::Maquette | Style::PixelArt(_) => render_lit_sprite(
+                object,
+                rotation,
+                angle,
+                options.scale,
+                materials,
+                options.shadow,
+                options.light,
+                options.shadow_style,
+                MaquetteOptions {
+                    supersample: options.supersample,
+                },
+                if let Style::PixelArt(palette) = options.style {
+                    Some(palette)
+                } else {
+                    None
+                },
+            ),
+        },
         Some(view) => {
+            if options.style != Style::Pixel {
+                return Err(error(
+                    "E0606",
+                    "pixel-art, loft and maquette support the iso projection only",
+                ));
+            }
             let (image, anchor) = scene_backend_ortho::render_object_sprite_light(
                 object,
                 view,

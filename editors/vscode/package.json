@@ -1,14 +1,14 @@
 {
   "name": "iso-scene",
   "displayName": "iso-scene",
-  "description": "Живой предпросмотр iso-scene: игровой масштаб, пропорции, материалы и чертёж",
+  "description": "Живой предпросмотр iso-scene: Pixel Art, Loft, Maquette, игровой масштаб и материалы",
   "publisher": "local-iso",
   "license": "MIT OR Apache-2.0",
   "repository": {
     "type": "git",
     "url": "https://github.com/Foxkovsky/iso-scene"
   },
-  "version": "0.10.0",
+  "version": "0.12.1",
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -110,7 +110,7 @@
         "isoScene.executable": {
           "type": "string",
           "default": "iso-scene",
-          "description": "Путь к CLI iso-scene (предпросмотр, сборка и языковой сервер `iso-scene lsp`). Если не найден в PATH, берётся ~/.cargo/bin/iso-scene."
+          "description": "Путь к CLI iso-scene (предпросмотр, сборка и языковой сервер `iso-scene lsp`). По умолчанию используется встроенная версия, если она есть, затем PATH и ~/.cargo/bin/iso-scene."
         },
         "isoScene.updateDelay": {
           "type": "number",

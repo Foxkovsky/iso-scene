@@ -90,9 +90,24 @@ place crate at (1.2, 0, 0) rot 90;
 iso-scene render crate.scene -o crate.png          # PNG
 iso-scene render crate.scene -o crate.svg          # SVG
 iso-scene render crate.scene --view top -o top.png # ортогональный вид
+iso-scene render crate.scene --style pixel-art --palette 64 -o crate-pixel.png # 32 / 64 / 128
+iso-scene render crate.scene --style loft -o crate-loft.png # тёплый свет и пиксельные контуры
+iso-scene render crate.scene --style maquette -o crate-maquette.png # гладкий стиль макета
+iso-scene render crate.scene --style maquette --voxel 2 -o crate-voxel.png # воксельный макет
 ```
 
 Посмотри на картинку, поправь одно и отрисуй снова.
+
+Для динамического освещения откройте HTML в браузере и двигайте лампу
+мышью. Щелчком можно закрепить источник. Два слоя PNG подходят для
+[игрового шейдера](docs/backends.md#sprite-relighting).
+
+```bash
+iso-scene render crate.scene -o light.html
+iso-scene render examples/cushion.scene --style maquette --supersample 2 -o soft.html
+iso-scene render crate.scene --pass albedo -o albedo.png
+iso-scene render crate.scene --pass normal -o normal.png
+```
 
 ## Язык коротко
 

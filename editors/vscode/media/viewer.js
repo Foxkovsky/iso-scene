@@ -16,7 +16,31 @@ let yaw = 0.7;
 let pitch = 0.55;
 let zoom = 1;
 
+const appearance = document.querySelector('#appearance');
+const paletteSelect = appearance.querySelector('#palette');
+const styleButtons = [...appearance.querySelectorAll('button[data-style]')];
+function setAppearance(style, notify) {
+    document.body.dataset.style = style;
+    paletteSelect.parentElement.hidden = style !== 'pixel-art';
+    for (const button of styleButtons) {
+        const active = button.dataset.style === style;
+        button.classList.toggle('active', active);
+        button.setAttribute('aria-pressed', String(active));
+    }
+    if (notify) {
+        info.textContent = 'Обновление…';
+        vscode.postMessage({ type: 'appearance', style, palette: Number(paletteSelect.value) });
+    }
+}
+paletteSelect.value = document.body.dataset.palette;
+setAppearance(document.body.dataset.style, false);
+paletteSelect.addEventListener('change', () => setAppearance('pixel-art', true));
+for (const button of styleButtons) button.addEventListener('click', () => {
+    if (button.dataset.style !== document.body.dataset.style) setAppearance(button.dataset.style, true);
+});
+
 function switchTab(next) {
+    appearance.hidden = !['iso', 'map', 'fit', 'materials'].includes(next);
     const changed = tab !== next;
     tab = next;
     if (changed) vscode.postMessage({ type: 'tab', tab: next });
