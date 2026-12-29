@@ -1,0 +1,12 @@
+color = "#EFB97F"
+right = "#CD8557"
+left = "#AC6343"
+outline = "#8A4F37"
+inner_outline_strength = 0.33
+
+[texture]
+type = "wood"
+axis = "x"
+scale = 0.55
+strength = 0.043
+seed = 11

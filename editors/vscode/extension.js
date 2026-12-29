@@ -58,7 +58,7 @@ function cliCandidates() {
     return configured === 'iso-scene' ? [configured, fallback] : [configured];
 }
 
-function runCli(args, cwd, token) {
+function runCli(args, cwd, token, signal) {
     return new Promise((resolve, reject) => {
         const candidates = cliCandidates();
         const attempt = (index) => {
@@ -71,7 +71,9 @@ function runCli(args, cwd, token) {
                     'или задай путь в настройке isoScene.executable.'));
                 return;
             }
-            const child = cp.spawn(candidates[index], args, { cwd, windowsHide: true });
+            const child = cp.spawn(candidates[index], args, { cwd, windowsHide: true, signal });
+            child.stdout.setEncoding('utf8');
+            child.stderr.setEncoding('utf8');
             if (token !== undefined) previewProcess = child;
             let stdout = '';
             let stderr = '';
@@ -125,7 +127,7 @@ async function render(document, tab, token) {
     if (!panel) return;
     const file = document.uri.fsPath;
     const base = path.dirname(file);
-    panel.webview.postMessage({ type: 'status', text: 'Обновление…' });
+    panel.webview.postMessage({ type: 'status', text: 'Обновление…', canEdit: file.endsWith('.scene') });
     if (status) status.text = '$(sync~spin) Scene';
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'iso-preview-'));
     const runPreview = (args, cwd) => runCli(args, cwd, token);
@@ -281,6 +283,7 @@ nav{flex-wrap:wrap;z-index:2}
 #furniture .pair .tiles{background-image:repeating-linear-gradient(26.565deg,var(--grout) 0 1px,transparent 1px var(--spacing)),repeating-linear-gradient(-26.565deg,var(--grout) 0 1px,transparent 1px var(--spacing))}
 </style></head><body data-style="${style}" data-palette="${palette}">
 <nav>
+  <button id="editScene" hidden>Редактор</button>
   <button data-tab="iso" class="active">Изометрия</button>
   <button data-tab="map">Как на карте</button>
   <button data-tab="fit">Примерка</button>
@@ -347,6 +350,7 @@ function start(document) {
             clearTimeout(timer);
         });
         panel.webview.onDidReceiveMessage(async (m) => {
+            if (m.type === 'editScene' && current) return vscode.commands.executeCommand('isoScene.edit', current.uri);
             if (m.type === 'ready') schedule(current);
             if (m.type === 'appearance' && validAppearance(m)) {
                 style = m.style;
@@ -742,6 +746,7 @@ function activate(context) {
     });
 
     startLsp();
+    require('./layout_editor').register(vscode, context, (args, cwd, signal) => runCli(args, cwd, undefined, signal));
 
     context.subscriptions.push(
         hover, completion, definition, symbols, diagnostics, status, output,

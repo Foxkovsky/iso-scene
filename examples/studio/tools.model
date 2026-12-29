@@ -1,0 +1,130 @@
+version 1;
+
+material brass = "materials/brass.toml";
+material citrus = "materials/citrus.toml";
+material cloud = "materials/cloud.toml";
+material coffee = "materials/coffee.toml";
+material coral = "materials/coral.toml";
+material cream = "materials/cream.toml";
+material gold = "materials/gold.toml";
+material haze = "materials/haze.toml";
+material ink = "materials/ink.toml";
+material lagoon = "materials/lagoon.toml";
+material lightbulb = "materials/lightbulb.toml";
+material maple = "materials/maple.toml";
+material milk = "materials/milk.toml";
+material paper = "materials/paper.toml";
+material pine = "materials/pine.toml";
+material sky = "materials/sky.toml";
+material walnut = "materials/walnut.toml";
+
+// Sunrise wallpaper, drawn with tiny solids on the glass.
+object monitor (3.5, 1) {
+    box at (0.91, 0.11, 0) size (1.68, 0.82, 0.1) bevel 0.04 material ink;
+    box at (1.55, 0.34, 0.1) size (0.4, 0.28, 1.16) material ink;
+    box at (0, 0.39, 0.52) size (w, 0.27, 2.26) bevel 0.08 material ink;
+    box at (0.13, 0.66, 0.76) size (3.24, 0.02, 1.88) material sky;
+    box at (0.13, 0.69, 0.76) size (3.24, 0.02, 1) material cream;
+    box at (2.12, 0.72, 1.42) size (0.67, 0.02, 0.61) material citrus;
+    box at (2.23, 0.72, 1.33) size (0.45, 0.02, 0.83) material citrus;
+    for i in 0..18 {
+        let x = 0.13 + i * 0.18;
+        if (i < 6) {
+            box at (x, 0.76, 0.76) size (0.18, 0.03, 0.5 + 0.16 * i) material haze;
+        } else if (i < 13) {
+            box at (x, 0.76, 0.76) size (0.18, 0.03, 1.18 - 0.14 * (i - 6)) material haze;
+        }
+        if (i > 7) {
+            box at (x, 0.8, 0.76) size (0.18, 0.02, 0.22 + 0.082 * (i - 8)) material pine;
+        } else {
+            box at (x, 0.8, 0.76) size (0.18, 0.02, 0.68 - i * 0.068) material pine;
+        }
+    }
+    box at (1.61, 0.67, 0.61) size (0.28, 0.01, 0.04) material paper;
+}
+
+object keyboard (2.5, 1) {
+    box at (0, 0.04, 0.02) size (2.5, 0.89, 0.09) bevel 0.035 material ink;
+    for row in 0..4 {
+        for col in 0..12 {
+            let x = 0.08 + col * 0.197;
+            let y = 0.12 + row * 0.19;
+            if ((col == 0 && row == 0) || (col == 11 && row == 2)) {
+                box at (x, y, 0.11) size (0.15, 0.15, 0.06) material coral;
+            } else if (row < 3 || col < 3 || col > 8) {
+                box at (x, y, 0.11) size (0.15, 0.15, 0.06) material milk;
+            }
+        }
+    }
+    box at (0.67, 0.69, 0.11) size (1.14, 0.15, 0.06) material paper;
+}
+
+object mouse (0.5, 1) {
+    box at (0.04, 0.14, 0.02) size (0.42, 0.67, 0.19) bevel 0.11 material milk;
+    box at (0.22, 0.24, 0.19) size (0.06, 0.16, 0.05) material ink;
+}
+
+object tea (1, 1) {
+    cyl at (0.43, 0.5, 0) radius 0.4 height 0.07 material walnut;
+    cyl at (0.43, 0.5, 0.07) radius 0.285 height 0.53 material coral;
+    cyl at (0.43, 0.5, 0.6) radius 0.27 height 0.02 material cream;
+    cyl at (0.43, 0.5, 0.62) radius 0.23 height 0.012 material coffee;
+    box at (0.64, 0.42, 0.44) size (0.29, 0.13, 0.1) material coral;
+    box at (0.64, 0.42, 0.16) size (0.29, 0.13, 0.1) material coral;
+    box at (0.85, 0.42, 0.23) size (0.11, 0.13, 0.24) material coral;
+}
+
+object notebook (1, 1.5) {
+    box at (0.05, 0.07, 0) size (0.9, 1.36, 0.16) material pine;
+    box at (0.1, 0.08, 0.035) size (0.87, 1.37, 0.09) material paper;
+    box at (0.26, 0.28, 0.16) size (0.48, 0.32, 0.013) material cream;
+    box at (0.78, 0.055, 0.17) size (0.066, 1.38, 0.024) material gold;
+}
+
+object lamp (1.5, 1.5) {
+    cyl at (0.83, 0.79, 0) radius 0.58 height 0.1 material pine;
+    cyl at (0.83, 0.79, 0.1) radius 0.46 height 0.09 material brass;
+    slantcyl at (0.83, 0.79, 0.19) radius 0.07 height 1.46 offset (0.52, -0.02) material ink;
+    sphere at (1.35, 0.77, 1.65) radius 0.14 material brass;
+    slantcyl at (1.35, 0.77, 1.65) radius 0.06 height 1.1 offset (-0.91, 0) material ink;
+    sphere at (0.44, 0.77, 2.75) radius 0.14 material brass;
+    cyl at (0.44, 0.77, 2.49) radius 0.17 height 0.24 material pine;
+    sphere at (0.44, 0.77, 2.1) radius 0.51 material pine;
+    cyl at (0.44, 0.77, 2.01) radius 0.53 height 0.1 material brass;
+    sphere at (0.44, 0.77, 1.67) radius 0.22 material lightbulb;
+}
+
+object board (5, 0.5) {
+    box at (0, 0, 0) size (5, 0.18, 3.4) material walnut;
+    box at (0.11, 0.18, 0.11) size (4.78, 0.05, 3.18) material maple;
+    for i in 0..4 {
+        let x = 0.38 + i * 1.12;
+        let z = 1.73 - (i % 2) * 0.28;
+        box at (x, 0.24, z) size (0.93, 0.02, 1.29) material cloud;
+        if (i % 2 == 0) {
+            box at (x + 0.1, 0.27, z + 0.26) size (0.73, 0.02, 0.93) material haze;
+            box at (x + 0.1, 0.3, z + 0.26) size (0.73, 0.01, 0.38) material pine;
+            box at (x + 0.39, 0.3, z + 0.8) size (0.22, 0.01, 0.22) material cream;
+        } else {
+            for j in 0..4 {
+                box at (x + 0.14, 0.27, z + 0.32 + j * 0.17) size (0.62, 0.01, 0.045) material haze;
+            }
+        }
+        sphere at (x + 0.46, 0.32, z + 1.19) radius 0.078 material coral;
+    }
+    box at (0.45, 0.24, 0.48) size (0.76, 0.04, 0.76) material gold;
+    box at (1.24, 0.24, 0.32) size (0.72, 0.04, 0.72) material lagoon;
+    box at (2.61, 0.24, 0.54) size (1.31, 0.04, 0.6) material paper;
+    box at (4.08, 0.24, 0.43) size (0.46, 0.04, 0.31) material coral;
+}
+
+object book (1.5, 1.5) {
+    box at (0, 0.21, 0) size (1.5, 1.1, 0.08) material coral;
+    for i in 0..2 {
+        box at (0.03 + 0.74 * i, 0.23, 0.08) size (0.69, 1.06, 0.14) bevel 0.044 material cloud;
+        for j in 0..5 {
+            box at (0.15 + 0.74 * i, 0.43 + j * 0.14, 0.22) size (0.46, 0.04, 0.012) material haze;
+        }
+    }
+    box at (0.72, 0.66, 0.223) size (0.06, 0.8, 0.02) material coral;
+}

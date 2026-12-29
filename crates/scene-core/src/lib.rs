@@ -3,7 +3,10 @@
 pub mod eval;
 pub mod geometry;
 
-pub use eval::{compile_model, compile_scene, compile_scene_frame, compile_scene_with_fuel};
+pub use eval::{
+    SceneLayout, compile_layout, compile_model, compile_scene, compile_scene_frame,
+    compile_scene_with_fuel,
+};
 pub use geometry::{
     Bounds, CompiledModel, CompiledObject, Halo, Instance, Part, Primitive, SceneAnimation,
     SceneGraph, Shadow, rotate_degrees, rotate_xy,

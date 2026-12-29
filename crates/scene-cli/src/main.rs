@@ -34,6 +34,7 @@ fn main() -> ExitCode {
         }
         "eval" => commands::inspect::eval(args.collect()),
         "render" => commands::render::render_scene(args.collect()),
+        "layout" => commands::layout::layout(args.collect()),
         "voxel" => commands::voxel::voxel_scene(args.collect()),
         "tiled" => commands::tiled::tiled_scene(args.collect()),
         "import-tiled" => commands::import_tiled::import_tiled(args.collect()),
@@ -72,6 +73,9 @@ pub(crate) fn print_help() {
         "                  (several rotations write <stem>-<angle>.png into --out, a directory)"
     );
     println!("  material <toml> <JSON patch>   preview edits as TOML and control values");
+    println!(
+        "  layout <file.scene> [--base <dir>] -o <path.png>   write ISO preview and print editor JSON"
+    );
     println!("  voxel <file>    export a .scene as a MagicaVoxel .vox model");
     println!("  tiled <file>    export a .scene as an isometric Tiled map");
     println!("                  --walls <file> adds a 16-way wall tile layer with Wang set");

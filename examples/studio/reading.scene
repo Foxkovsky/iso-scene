@@ -1,0 +1,52 @@
+version 1;
+
+// A quiet afternoon. Two bookcases flank the sofa in place of the workstation.
+include "room.model";
+include "furniture.model";
+include "living.model";
+include "tools.model";
+material boards = "materials/boards.toml";
+
+render iso;
+scale 24;
+canvas (18, 16, 11.2);
+sun (144, 39);
+ambient 0.32;
+shadow (0.38, 0.65);
+halo (16, 1.7);
+floor boards;
+background transparent;
+
+place base at (0, 0, 0) rot 0;
+place panel at (0, 0, 0) rot 0;
+place window at (0, 0.5, 0) rot 0;
+
+// The reading wall
+place shelves at (0.5, 0.5, 0) rot 0;
+place sofa at (5, 1, 0) rot 0;
+place shelves at (13, 0.5, 0) rot 0;
+place print at (7.5, 0.5, 5.5) rot 0;
+place clock at (0.5, 13.5, 7) rot 270;
+place sprout at (1, 1, 8.5) rot 0;
+place pile at (15.5, 1, 8.5) rot 0;
+place sprout at (13.5, 1, 8.5) rot 90;
+
+// Tea for two
+place rug at (5, 5.5, 0) rot 0;
+place table at (7.5, 6, 0) rot 0;
+place book at (7.5, 6.5, 2) rot 0;
+place tea at (9.5, 6.5, 2) rot 0;
+place cat at (9, 9.5, 0) rot 0;
+place lounge at (2, 8, 0) rot 270;
+place lampstand at (2, 5, 0) rot 0;
+place palm at (1, 13, 0) rot 0;
+place sprout at (0.5, 7.5, 4) rot 0;
+place sprout at (0.5, 9, 4) rot 90;
+
+// Music and a place to leave a cup
+place console at (14.5, 7, 0) rot 270;
+place stereo at (15, 9, 2.5) rot 270;
+place lamp at (14.5, 7, 2.5) rot 90;
+place table at (6, 12.5, 0) rot 0;
+place pile at (6, 13, 2) rot 0;
+place tea at (8, 13, 2) rot 0;

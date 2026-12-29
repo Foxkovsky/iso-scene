@@ -1,0 +1,169 @@
+version 1;
+
+material brass = "materials/brass.toml";
+material coffee = "materials/coffee.toml";
+material coral = "materials/coral.toml";
+material cream = "materials/cream.toml";
+material gold = "materials/gold.toml";
+material lagoon = "materials/lagoon.toml";
+material maple = "materials/maple.toml";
+material milk = "materials/milk.toml";
+material paper = "materials/paper.toml";
+material pine = "materials/pine.toml";
+material reef = "materials/reef.toml";
+material rust = "materials/rust.toml";
+material sunset = "materials/sunset.toml";
+material velvet = "materials/velvet.toml";
+material walnut = "materials/walnut.toml";
+
+// A writing desk with a suspended drawer bank and a leather mat.
+object desk (8, 3.5) {
+    for i in 0..2 {
+        for j in 0..2 {
+            slantbox at (0.12 + i * 7.52, 0.08 + j * 3.08, 0)
+                size (0.24, 0.24, 2.74) offset (0.22 - i * 0.44, 0.21 - j * 0.42) material walnut;
+        }
+    }
+    box at (0.36, 0.31, 2.34) size (7.28, 2.88, 0.43) material walnut;
+    box at (5.66, 0.4, 0.64) size (1.72, 2.66, 2.07) material walnut;
+    for j in 0..3 {
+        let z = 0.72 + j * 0.66;
+        box at (5.74, 3.06, z) size (1.56, 0.12, 0.57) bevel 0.04 material maple;
+        box at (6.28, 3.18, z + 0.29) size (0.48, 0.11, 0.09) material brass;
+    }
+    box at (0, 0, 2.75) size (w, d, 0.25) bevel 0.07 material maple;
+    box at (1.69, 1.55, 3) size (4.38, 1.74, 0.022) material pine;
+}
+
+object chair (2.5, 2.5) {
+    for i in 0..2 {
+        let x = 0.14 + i * 2.05;
+        for j in 0..2 {
+            slantcyl at (x, 0.16 + j * 2.09, 0) radius 0.097 height 1.61
+                offset (0.14 - 0.28 * i, 0.2 - j * 0.4) material walnut;
+        }
+        slantbox at (x + 0.06 - i * 0.28, 0.34, 1.65) size (0.17, 0.18, 2.28)
+            offset (0, -0.31) material walnut;
+    }
+    box at (0.11, 0.17, 1.54) size (2.28, 2.23, 0.17) material walnut;
+    box at (0.13, 0.18, 1.7) size (2.24, 2.21, 0.32) material sunset;
+    slantbox at (0.04, 0.1, 2.58) size (2.42, 0.32, 1.5) offset (0, -0.08) material sunset;
+    for i in 0..2 {
+        sphere at (0.35 + i * 1.8, 0.08, 3.22) radius 0.07 material brass;
+    }
+}
+
+// Deep armchair with a loose cushion, piping and tapered feet.
+object lounge (4, 3.5) {
+    for i in 0..2 {
+        for j in 0..2 {
+            slantbox at (0.2 + i * 3.38, 0.16 + j * 2.89, 0)
+                size (0.22, 0.23, 0.68) offset (0.14 - i * 0.28, 0.16 - j * 0.32) material walnut;
+        }
+    }
+    box at (0.1, 0.12, 0.6) size (3.8, 3.19, 0.67) material rust;
+    box at (0.49, 0.68, 1.24) size (3.02, 2.73, 0.57) material sunset;
+    slantbox at (0.13, 0.24, 1.14) size (3.74, 0.68, 2.71) offset (0, -0.24) material rust;
+    slantbox at (0.46, 0.87, 1.51) size (3.08, 0.53, 2.19) offset (0, -0.36) material sunset;
+    for i in 0..2 {
+        box at (0.03 + i * 3.47, 0.31, 1.07) size (0.47, 3.05, 1.56) material rust;
+        box at (0.04 + i * 3.47, 0.28, 2.49) size (0.45, 3.08, 0.23) material sunset;
+    }
+    for i in 0..3 {
+        sphere at (1.16 + i * 0.85, 1.2, 2.66) radius 0.064 material rust;
+    }
+}
+
+object table (3, 2) {
+    for i in 0..2 {
+        for j in 0..2 {
+            slantcyl at (0.21 + 2.58 * i, 0.17 + 1.63 * j, 0)
+                radius 0.087 height 1.8 offset (0.22 - i * 0.44, 0.2 - j * 0.4) material walnut;
+        }
+    }
+    box at (0, 0, 1.78) size (w, d, 0.22) bevel 0.06 material maple;
+    box at (0.34, 0.28, 0.63) size (2.32, 1.44, 0.14) material walnut;
+}
+
+object volumes (2.1, 1) {
+    for i in 0..7 {
+        let x = i * 0.29;
+        let h = 0.98 + (i * 3 % 5) * 0.1;
+        if (i % 3 == 0) {
+            box at (x, 0.1, 0) size (0.28, 0.87, h) material coral;
+        } else if (i % 3 == 1) {
+            box at (x, 0.1, 0) size (0.28, 0.87, h) material lagoon;
+        } else {
+            box at (x, 0.1, 0) size (0.28, 0.87, h) material gold;
+        }
+        box at (x + 0.035, 0.14, h) size (0.21, 0.77, 0.027) material paper;
+        box at (x + 0.055, 0.972, 0.18) size (0.17, 0.02, 0.063) material cream;
+        box at (x + 0.055, 0.972, h - 0.32) size (0.17, 0.02, 0.13) material cream;
+    }
+}
+
+object pile (1.4, 1) {
+    for i in 0..3 {
+        let x = 0.12 * (i % 2);
+        let z = 0.32 * i;
+        box at (x, 0, z) size (1.27, 0.93, 0.3) material pine;
+        box at (x + 0.05, 0.04, z + 0.06) size (1.23, 0.9, 0.18) material paper;
+    }
+}
+
+object shelves (4.5, 1.5) {
+    box at (0, 0, 0) size (w, 0.14, 8.44) material coffee;
+    for i in 0..2 {
+        box at (4.32 * i, 0, 0) size (0.18, d, 8.5) material walnut;
+        box at (0.22 + 2.04 * i, 1.3, 0.23) size (1.99, 0.17, 1.55) material pine;
+        sphere at (1.98 + i * 0.54, 1.51, 1.18) radius 0.082 material brass;
+    }
+    for i in 0..5 {
+        box at (0.15, 0, 1.81 + 1.62 * i) size (4.2, d, 0.16) material maple;
+    }
+    box at (0, 0, 8.31) size (w, d, 0.19) bevel 0.045 material maple;
+    use volumes at (0.31, 0.38, 1.97);
+    use pile at (2.69, 0.47, 1.97);
+    use volumes at (2.17, 0.35, 3.59);
+    use volumes at (0.27, 0.37, 5.21);
+    use pile at (0.45, 0.42, 6.83);
+    use volumes at (2.19, 0.39, 6.83);
+    // Labelled boxes.
+    for i in 0..2 {
+        box at (0.37, 0.32, 3.59 + i * 0.54) size (1.61, 1.02, 0.52) material lagoon;
+        box at (0.37, 0.32, 4 + i * 0.54) size (1.61, 1.05, 0.12) material pine;
+        box at (0.83, 1.35, 3.76 + i * 0.54) size (0.68, 0.03, 0.18) material cream;
+    }
+    slantbox at (2.51, 0.52, 5.21) size (0.39, 0.85, 1.12) offset (0.49, 0) material gold;
+    box at (3.39, 0.51, 5.21) size (0.3, 0.86, 1.36) material rust;
+    box at (3.72, 0.51, 5.21) size (0.32, 0.86, 1.25) material milk;
+}
+
+// A two-seat settee with two loose cushions and a folded throw.
+object sofa (8, 3.5) {
+    for i in 0..2 {
+        for j in 0..2 {
+            slantbox at (0.25 + 7.3 * i, 0.21 + 2.84 * j, 0)
+                size (0.21, 0.24, 0.54) offset (0.11 - 0.22 * i, 0.14 - 0.28 * j) material walnut;
+        }
+    }
+    box at (0.1, 0.1, 0.51) size (7.8, 3.3, 0.23) bevel 0.035 material walnut;
+    box at (0.09, 0.1, 0.72) size (7.82, 3.29, 0.49) material reef;
+    box at (0.1, 0.1, 1.18) size (7.8, 0.63, 2.72) material reef;
+    for i in 0..2 {
+        box at (0.04 + i * 7.33, 0.13, 1.19) size (0.59, 3.33, 1.42) material reef;
+        box at (0.67 + i * 3.35, 0.8, 1.2) size (3.3, 2.6, 0.54) material velvet;
+        slantbox at (0.67 + i * 3.35, 0.87, 1.7) size (3.3, 0.54, 2.02)
+            offset (0, -0.19) material velvet;
+    }
+    slantbox at (0.69, 1.41, 1.7) size (1.58, 0.6, 1.56) offset (0.26, -0.2) material sunset;
+    slantbox at (5.66, 1.41, 1.7) size (1.51, 0.58, 1.51) offset (0.18, -0.2) material rust;
+    box at (4.11, 1.85, 1.74) size (1.36, 1.63, 0.11) material sunset;
+    box at (4.11, 3.4, 0.49) size (1.36, 0.12, 1.33) material sunset;
+    for i in 0..2 {
+        box at (4.12, 3.512, 0.72 + i * 0.15) size (1.34, 0.024, 0.069) material cream;
+    }
+    for i in 0..8 {
+        box at (4.15 + i * 0.17, 3.4, 0.27) size (0.095, 0.1, 0.29) material paper;
+    }
+}

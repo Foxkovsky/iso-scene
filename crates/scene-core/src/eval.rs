@@ -60,7 +60,71 @@ pub fn compile_scene_with_fuel(
     root: &Path,
     fuel: u64,
 ) -> Result<SceneGraph, Diagnostic> {
-    Evaluator::new(fuel).scene(program, base_dir, root)
+    Evaluator::new(fuel).scene(program, base_dir, root, None)
+}
+
+/// Editor data for one evaluation. Only a layout request retains unused objects
+/// and records the source of each placement.
+pub struct SceneLayout {
+    pub scene: SceneGraph,
+    /// Inline and included declarations, even those with no instances.
+    pub objects: BTreeMap<String, Arc<CompiledObject>>,
+    /// In execution order, parallel to `scene.instances`. Only top-level
+    /// unanchored placements with literal coordinates and angles have a span.
+    pub spans: Vec<Option<Span>>,
+}
+
+/// Compile the same initial frame as [`compile_scene`], retaining editor metadata.
+///
+/// # Errors
+///
+/// Returns the same diagnostics as [`compile_scene`].
+pub fn compile_layout(
+    source: &str,
+    base_dir: &Path,
+    root: &Path,
+) -> Result<SceneLayout, Diagnostic> {
+    let program = parse(source)?;
+    let mut evaluator = Evaluator::new(DEFAULT_FUEL);
+    let mut spans = Vec::new();
+    let scene = evaluator.scene(&program, base_dir, root, Some((source, &mut spans)))?;
+    Ok(SceneLayout {
+        scene,
+        objects: evaluator.objects,
+        spans,
+    })
+}
+
+fn literal_placement(statement: &Statement, source: &str) -> Option<Span> {
+    let StatementKind::Place {
+        at,
+        rotation,
+        turn,
+        anchor: None,
+        ..
+    } = &statement.kind
+    else {
+        return None;
+    };
+    // The parser folds grouping parentheses into an expression's span.
+    // Check the spelling so an editor never flattens a grouped expression.
+    let grouped = |expr: &Expr| source.as_bytes().get(expr.span.start as usize) == Some(&b'(');
+    let literal = |expr: &Expr| {
+        !grouped(expr)
+            && match &expr.kind {
+                ExprKind::Number(_) => true,
+                ExprKind::Unary {
+                    op: UnaryOp::Negate,
+                    operand,
+                } => matches!(operand.kind, ExprKind::Number(_)) && !grouped(operand),
+                _ => false,
+            }
+    };
+    at.iter()
+        .chain(rotation)
+        .chain(turn)
+        .all(literal)
+        .then_some(statement.span)
 }
 
 /// Compile frame `frame` of the animation `animation`: the scene is evaluated
@@ -79,7 +143,7 @@ pub fn compile_scene_frame(
     frame: u32,
 ) -> Result<SceneGraph, Diagnostic> {
     let mut evaluator = Evaluator::new(DEFAULT_FUEL).with_frame(animation, frame);
-    let mut scene = evaluator.scene(program, base_dir, root)?;
+    let mut scene = evaluator.scene(program, base_dir, root, None)?;
     let Some(declared) = scene.animations.iter().find(|a| a.name == animation) else {
         return Err(diag(
             "E0301",
@@ -281,6 +345,7 @@ impl Evaluator {
         program: &Program,
         base_dir: &Path,
         root: &Path,
+        mut layout: Option<(&str, &mut Vec<Option<Span>>)>,
     ) -> Result<SceneGraph, Diagnostic> {
         for item in &program.items {
             if let ItemKind::Material(material) = &item.kind {
@@ -376,6 +441,11 @@ impl Evaluator {
                 }
                 ItemKind::Statement(statement) => {
                     self.scene_statement(statement, &mut scopes, &mut instances)?;
+                    // A loop or branch may have appended zero or many instances.
+                    // Keep all of them read-only, even for a single iteration.
+                    if let Some((source, spans)) = &mut layout {
+                        spans.resize(instances.len(), literal_placement(statement, source));
+                    }
                 }
             }
         }

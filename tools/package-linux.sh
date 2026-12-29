@@ -20,6 +20,10 @@ mkdir -p "$scratch" "$(dirname "$out")"
 stage=$(mktemp -d "$scratch/iso-package-XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 cp -R editors/vscode/{*.js,package.json,language-configuration.json,LICENSE,README.md,media,syntaxes,.vscodeignore} "$stage/"
+# Ship the editable examples without the GitHub screenshots.
+mkdir -p "$stage/examples/studio"
+cp -R examples/studio/{*.scene,*.model,materials} "$stage/examples/studio/"
+cp LICENSE-ASSETS "$stage/"
 install -Dm755 "$cli" "$stage/bin/iso-scene"
 if [[ -n ${VSCE:-} ]]; then
     vsce=("$VSCE")

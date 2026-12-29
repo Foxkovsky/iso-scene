@@ -39,6 +39,20 @@ function hoverText(hovers) {
 const position = (document, needle, offset = 1) => document.positionAt(document.getText().indexOf(needle) + offset);
 
 const checks = {
+    async 'the scene editor opens one panel per file and leaves the source untouched'() {
+        const document = await open('studio/studio.scene');
+        const before = document.getText();
+        const panels = () => vscode.window.tabGroups.all.flatMap(g => g.tabs)
+            .filter(t => t.input instanceof vscode.TabInputWebview && t.label === 'Сцена · studio.scene');
+        await vscode.commands.executeCommand('isoScene.edit');
+        await until('scene editor tab', () => panels().length === 1);
+        await vscode.commands.executeCommand('isoScene.edit', document.uri);
+        assert.strictEqual(panels().length, 1);
+        assert.strictEqual(document.getText(), before);
+        assert.ok(!document.isDirty);
+        await vscode.window.tabGroups.close(panels());
+    },
+
     async 'a clean scene has no problems'() {
         const document = await open('classroom.scene');
         // The server answers on open; give it time, then expect nothing.

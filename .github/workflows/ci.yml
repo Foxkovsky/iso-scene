@@ -30,6 +30,15 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
       - run: cargo doc --workspace --no-deps
+      - uses: actions/setup-node@v4
+        if: runner.os == 'Linux'
+        with:
+          node-version: 22
+      - name: Check the VS Code editor and standalone scenes
+        if: runner.os == 'Linux'
+        run: |
+          cargo build --locked -p scene-cli
+          ISO_SCENE="$PWD/target/debug/iso-scene" node --test editors/vscode/test/*.test.js
 
   msrv:
     name: msrv (1.85)

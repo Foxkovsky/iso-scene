@@ -410,7 +410,7 @@ dependencies = [
 
 [[package]]
 name = "scene-backend-iso"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "criterion",
  "rayon",
@@ -422,7 +422,7 @@ dependencies = [
 
 [[package]]
 name = "scene-backend-ortho"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "criterion",
  "scene-core",
@@ -432,7 +432,7 @@ dependencies = [
 
 [[package]]
 name = "scene-backend-voxel"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "scene-core",
  "scene-render",
@@ -441,7 +441,7 @@ dependencies = [
 
 [[package]]
 name = "scene-cli"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "scene-backend-iso",
  "scene-backend-ortho",
@@ -459,7 +459,7 @@ dependencies = [
 
 [[package]]
 name = "scene-core"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "scene-fs",
  "scene-syntax",
@@ -467,7 +467,7 @@ dependencies = [
 
 [[package]]
 name = "scene-export-sprites"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "criterion",
  "gif",
@@ -483,7 +483,7 @@ dependencies = [
 
 [[package]]
 name = "scene-export-tiled"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "criterion",
  "png",
@@ -499,11 +499,11 @@ dependencies = [
 
 [[package]]
 name = "scene-fs"
-version = "0.13.0"
+version = "0.14.0"
 
 [[package]]
 name = "scene-render"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "png",
  "rayon",
@@ -514,7 +514,7 @@ dependencies = [
 
 [[package]]
 name = "scene-server"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "scene-backend-iso",
  "scene-backend-ortho",
@@ -530,11 +530,11 @@ dependencies = [
 
 [[package]]
 name = "scene-syntax"
-version = "0.13.0"
+version = "0.14.0"
 
 [[package]]
 name = "scene-walls"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "scene-render",
  "scene-syntax",
@@ -542,7 +542,7 @@ dependencies = [
 
 [[package]]
 name = "scene-wasm"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "scene-backend-iso",
  "scene-core",

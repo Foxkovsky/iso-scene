@@ -1,14 +1,14 @@
 {
   "name": "iso-scene",
   "displayName": "iso-scene",
-  "description": "Живой предпросмотр iso-scene: Pixel Art, Loft, Maquette, игровой масштаб и материалы",
+  "description": "Визуальный редактор сцен, живой предпросмотр, материалы и экспорт в Tiled",
   "publisher": "local-iso",
   "license": "MIT OR Apache-2.0",
   "repository": {
     "type": "git",
     "url": "https://github.com/Foxkovsky/iso-scene"
   },
-  "version": "0.13.0",
+  "version": "0.14.0",
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -19,7 +19,9 @@
     "onLanguage:iso-scene",
     "onCommand:isoScene.preview",
     "onCommand:isoScene.sprites",
-    "onCommand:isoScene.importTiled"
+    "onCommand:isoScene.importTiled",
+    "onCommand:isoScene.newScene",
+    "onCommand:isoScene.edit"
   ],
   "main": "./extension.js",
   "scripts": {
@@ -50,6 +52,15 @@
     ],
     "commands": [
       {
+        "command": "isoScene.newScene",
+        "title": "Scene: создать сцену"
+      },
+      {
+        "command": "isoScene.edit",
+        "title": "Scene: редактировать сцену",
+        "icon": "$(edit)"
+      },
+      {
         "command": "isoScene.preview",
         "title": "Scene: открыть предпросмотр"
       },
@@ -69,6 +80,11 @@
     "menus": {
       "editor/title": [
         {
+          "command": "isoScene.edit",
+          "when": "resourceExtname == .scene",
+          "group": "navigation@1"
+        },
+        {
           "command": "isoScene.preview",
           "when": "editorLangId == iso-scene",
           "group": "navigation"
@@ -86,6 +102,11 @@
       ],
       "editor/context": [
         {
+          "command": "isoScene.edit",
+          "when": "resourceExtname == .scene",
+          "group": "iso-scene@1"
+        },
+        {
           "command": "isoScene.sprites",
           "when": "resourceExtname == .scene || resourceExtname == .model",
           "group": "iso-scene"
@@ -97,6 +118,11 @@
         }
       ],
       "explorer/context": [
+        {
+          "command": "isoScene.edit",
+          "when": "resourceExtname == .scene",
+          "group": "iso-scene@1"
+        },
         {
           "command": "isoScene.importTiled",
           "when": "resourceExtname == .tmj",

@@ -195,7 +195,7 @@ window.addEventListener('resize', draw);
 
 window.addEventListener('message', (event) => {
     const m = event.data;
-    if (m.type === 'status') { info.textContent = m.text; return; }
+    if (m.type === 'status') { if (typeof m.canEdit === 'boolean') document.querySelector('#editScene').hidden = !m.canEdit; info.textContent = m.text; return; }
     if (m.type === 'error') { info.textContent = 'Ошибка: ' + m.text; return; }
     if (m.type !== 'render') return;
     if (!data) data = {};
@@ -229,4 +229,5 @@ window.addEventListener('message', (event) => {
 });
 
 switchTab('iso');
+document.querySelector('#editScene').addEventListener('click', () => vscode.postMessage({ type: 'editScene' }));
 vscode.postMessage({ type: 'ready' });

@@ -10,6 +10,12 @@ Describe an object once with simple solids. iso-scene renders it as 2:1
 isometric pixel art, orthographic top/front/side views, SVG, a MagicaVoxel
 model, sprite sheets with animations, or a ready-to-edit Tiled level.
 
+<a href="examples/studio/studio.scene"><img src="examples/studio/studio.webp" width="49%" alt="Home studio · Pixel Art"></a>
+<a href="examples/studio/reading.scene"><img src="examples/studio/reading.webp" width="49%" alt="Reading room · Loft"></a>
+
+[Two editable scenes](examples/studio/) share the same furniture and materials.
+Open either one in the [VS Code scene editor](#editors-and-agents) to rearrange the room.
+
 ```
 .model ─┐                       ┌─▶ PNG / SVG        iso 2:1, top, front, side
         ├─▶ parse ─▶ evaluate ─▶├─▶ VOX              MagicaVoxel, chunked
@@ -175,6 +181,7 @@ halo around those pixels; SVG and orthographic views keep the flat image.
 
 | Command | Produces |
 |---|---|
+| `layout room.scene -o view.png` | ISO preview and JSON with models, positions and source ranges |
 | `render scene -o out.png` / `out.svg` | iso or orthographic PNG, iso SVG |
 | `voxel scene -o out.vox` | MagicaVoxel model, split into chunks past 256 per axis |
 | `sprites a.model b.scene --views 8 --atlas` | sprite sheet, `sheet.json`, Tiled tilesets, Phaser/PixiJS atlas |
@@ -188,6 +195,16 @@ Diagnostics look like ``room.scene:4:1: error[E0301]: unknown object `sofa` ``;
 codes are listed in the spec.
 
 ## Editors and agents
+
+**Visual scene editor.** Run `Scene: создать сцену` to create a blank scene
+or copy either sample room. For an existing file, open
+[studio.scene](examples/studio/studio.scene) and click the pencil.
+Drag objects, lift them with the Z handle, rotate them with R, or type exact
+coordinates in the inspector. Each edit updates the source and supports undo.
+Placements from expressions, loops, branches and anchors can be inspected
+and copied. [Try the step-by-step example](examples/studio/README.md).
+
+![Selected chair and its source statement in VS Code](examples/studio/editor.webp)
 
 **VS Code.** `editors/vscode`: live preview (four isometric sides, drawing,
 voxels), errors in Problems as you type, hover, go to definition, outline,

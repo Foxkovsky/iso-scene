@@ -1,0 +1,6 @@
+color = "#FFB75E"
+right = "#FE9150"
+left = "#CD5434"
+outline = "#AD4834"
+inner_outline_strength = 0.33
+edge_radius = 0.21

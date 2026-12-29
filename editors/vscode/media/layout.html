@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src @csp@; script-src 'nonce-@nonce@';">
+<link rel="stylesheet" href="@media@/layout.css">
+</head>
+<body>
+<header>
+  <span class="logo" data-icon="box"></span><strong id="filename">Сцена</strong><span id="dirty" hidden>●</span>
+  <div class="grow"></div>
+  <button type="button" id="undo" data-icon="undo" title="Отменить • Ctrl+Z"></button>
+  <button type="button" id="redo" data-icon="redo" title="Повторить • Ctrl+Shift+Z"></button>
+  <button type="button" id="code" data-icon="code" title="Показать исходный код"><span>Код</span></button>
+  <button type="button" id="save" class="accent" data-icon="save" title="Сохранить • Ctrl+S"><span>Сохранить</span></button>
+  <button type="button" id="toggle" data-icon="side" title="Показать или скрыть панель объектов" aria-pressed="true"></button>
+</header>
+<main>
+  <section id="stage">
+    <canvas id="board" tabindex="0" aria-label="Сцена. Выделите предмет для перемещения. Колесо меняет масштаб."></canvas>
+    <div class="tools floating">
+      <button id="point" data-icon="point" title="Выбор • V" aria-pressed="true"></button>
+      <button id="hand" data-icon="hand" title="Панорама • H или пробел" aria-pressed="false"></button>
+      <span class="divider"></span>
+      <button id="grid" data-icon="grid" title="Сетка • G" aria-pressed="true"></button>
+      <label id="snapLabel" title="Шаг привязки при перемещении и добавлении"><span>Шаг</span>
+        <select id="step" aria-label="Шаг привязки">
+          <option value="0">Свободно</option><option>0.1</option><option>0.25</option><option>0.5</option>
+          <option selected>1</option><option>2</option><option>4</option><option>8</option><option>16</option><option>32</option>
+        </select>
+      </label>
+    </div>
+    <div class="zoom floating">
+      <button id="minus" data-icon="minus" title="Отдалить"></button>
+      <button id="percent" title="Масштаб 1 к 1">100%</button>
+      <button id="plus" data-icon="plus" title="Приблизить"></button>
+      <span class="divider"></span>
+      <button id="fit" data-icon="fit" title="Вписать сцену • F"></button>
+    </div>
+    <div id="empty" hidden><b>Сцена пуста</b><span id="emptyHint"></span></div>
+    <div id="message" role="status" hidden></div>
+    <span id="loading" role="status">Загрузка…</span>
+  </section>
+  <aside id="side">
+    <section id="catalog">
+      <div class="heading"><h2>Модели</h2><button id="include" title="Подключить файл .model" data-icon="folder">.model</button></div>
+      <div class="row"><select id="models" title="Модели этой сцены" aria-label="Модель для размещения"></select>
+      <button id="add" data-icon="plus" class="accent" title="Разместить на сетке • A"></button></div>
+    </section>
+    <section id="layers">
+      <div class="heading"><h2>Объекты</h2><small id="count"></small></div>
+      <label class="search" data-icon="search"><input id="query" type="search" placeholder="Поиск по имени" aria-label="Поиск по имени"></label>
+      <div id="list" aria-label="Объекты сцены"></div>
+      <div id="pages" hidden><button id="prev">←</button><small id="page"></small><button id="next">→</button></div>
+    </section>
+    <section id="inspector">
+      <div class="heading"><h2 id="selected">Свойства</h2><button id="locate" data-icon="target" title="Показать предмет в центре"></button></div>
+      <p id="noSelection">Выберите объект в сцене или в списке.</p>
+      <div id="properties" hidden>
+        <div id="locked" hidden>Позиция задана кодом. Можно создать отдельную копию.</div>
+        <div class="coords">
+          <label><b class="x">X</b><input type="number" step="any" id="x" aria-label="Положение X"></label>
+          <label><b class="y">Y</b><input type="number" step="any" id="y" aria-label="Положение Y"></label>
+          <label><b class="z">Z</b><input type="number" step="any" id="z" aria-label="Высота Z"></label>
+        </div>
+        <div class="angles">
+          <label>Поворот<select id="rotation"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></label>
+          <label>Доворот °<input type="number" id="turn" step="any"></label>
+        </div>
+        <div class="row actions">
+          <button id="rotate" data-icon="rotate" title="Повернуть на 90° • R"></button>
+          <button id="copy" data-icon="copy" title="Дублировать • D"></button>
+          <button id="delete" data-icon="delete" title="Удалить • Delete"></button>
+        </div>
+      </div>
+    </section>
+  </aside>
+</main>
+<footer><span id="hint">Перетащите предмет</span><output id="position"></output></footer>
+<script nonce="@nonce@" src="@media@/layout_math.js"></script>
+<script nonce="@nonce@" src="@media@/layout_stage.js"></script>
+<script nonce="@nonce@" src="@media@/layout.js"></script>
+</body>
+</html>
