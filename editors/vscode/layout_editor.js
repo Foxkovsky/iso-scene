@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const source = require('./layout_source');
+const consoleEffects = require('./console_effects');
 
 const media = path.join(__dirname, 'media');
 
@@ -17,13 +18,13 @@ function page(vscode, webview) {
         .replaceAll('@csp@', webview.cspSource);
 }
 
-async function compile(run, text, base, root, signal) {
+async function compile(run, text, base, root, signal, extraFlags = []) {
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'iso-layout-'));
     const file = path.join(folder, 'draft.scene');
     const png = path.join(folder, 'scene-' + crypto.randomUUID() + '.png');
     try {
         fs.writeFileSync(file, text);
-        const { stdout } = await run(['layout', file, '--base', base, '-o', png], root, signal);
+        const { stdout } = await run(['layout', file, '--base', base, ...extraFlags, '-o', png], root, signal);
         const data = JSON.parse(stdout);
         if (!Array.isArray(data.instances) || !Array.isArray(data.models) || !(data.scale > 0)) {
             throw Error('Для редактора нужен iso-scene 0.14 или новее.');
@@ -40,7 +41,7 @@ async function compile(run, text, base, root, signal) {
     }
 }
 
-function register(vscode, context, run) {
+function register(vscode, context, run, effects = null) {
     require('./new_scene').register(vscode, context);
     const panels = new Map();
     const { workspace, window, commands, Uri, ViewColumn } = vscode;
@@ -59,21 +60,119 @@ function register(vscode, context, run) {
         });
         panels.set(key, panel);
         panel.onDidDispose(() => panels.delete(key));
-        bind(vscode, doc, panel, run);
+        bind(vscode, doc, panel, run, effects);
         panel.webview.html = page(vscode, panel.webview);
     }), { dispose() { for (const panel of panels.values()) panel.dispose(); } });
 }
 
-function bind(vscode, doc, panel, run) {
+function bind(vscode, doc, panel, run, effects = null) {
     const { workspace, window, commands } = vscode;
     const uri = doc.uri;
+    const docKey = uri?.toString?.() || uri?.fsPath || '';
     const base = path.dirname(uri.fsPath);
     const root = workspace.getWorkspaceFolder(uri)?.uri.fsPath || base;
+    const panelOrigin = 'layout:' + crypto.randomUUID();
     let snapshot, timer, applying, disposed = false, writing = false, savePending = false;
-    let generation = 0, controller;
+    let generation = 0, controller, holdOriginal = false;
     const send = msg => { if (!disposed) return panel.webview.postMessage(msg); };
     const stop = () => { clearTimeout(timer); controller?.abort(); };
     const warn = (error, invalid = false) => send({ type: 'error', invalid, text: String(error.message || error) });
+
+    function activePipeline(hold = holdOriginal) {
+        if (!effects?.getFilterPipeline) {
+            return { stages: [], cliFlags: [], consoleAvailable: false, consoleBlockedReason: null };
+        }
+        return effects.getFilterPipeline(base, doc, hold);
+    }
+
+    function pushConsoleState() {
+        if (!effects?.store) return;
+        const state = effects.store.get(docKey);
+        const pipeline = activePipeline(holdOriginal);
+        send({
+            type: 'consoleState',
+            state,
+            available: pipeline.consoleAvailable,
+            blockedReason: pipeline.consoleBlockedReason
+        });
+    }
+
+    async function compileWithEffects(text, signal, quality = 'final', hold = holdOriginal) {
+        const pipeline = activePipeline(hold);
+        if (effects?.previewClient) {
+            const res = await effects.previewClient.render({
+                doc_id: 'layout:' + docKey,
+                source: text,
+                ext: 'scene',
+                base,
+                root,
+                style: 'pixel',
+                rotate: 0,
+                include_layout: true,
+                filters: pipeline.stages,
+                bypass_filters: false,
+                quality
+            });
+            if (signal?.aborted) throw Error('Aborted');
+            const data = res.layout;
+            if (!data || !Array.isArray(data.instances) || !Array.isArray(data.models) || !(data.scale > 0)) {
+                throw Error('Для редактора нужен iso-scene 0.14 или новее.');
+            }
+            return { data, image: res.png_base64 || null, draft: Boolean(res.draft), metrics: res };
+        }
+        return compile(run, text, base, root, signal, pipeline.cliFlags);
+    }
+
+    const consoleScheduler = effects ? new consoleEffects.LiveScheduler(
+        async (job) => {
+            const pipeline = activePipeline(job.hold);
+            if (effects.previewClient) {
+                const res = await effects.previewClient.render({
+                    doc_id: 'layout:' + docKey,
+                    source: job.text,
+                    ext: 'scene',
+                    base,
+                    root,
+                    style: 'pixel',
+                    rotate: 0,
+                    include_layout: true,
+                    filters: pipeline.stages,
+                    bypass_filters: false,
+                    quality: job.quality
+                });
+                return {
+                    image: res.png_base64 || null,
+                    origin: res.origin,
+                    displayWidth: res.display_width,
+                    displayHeight: res.display_height,
+                    draft: Boolean(res.draft),
+                    job
+                };
+            }
+            const res = await compile(run, job.text, base, root, undefined, pipeline.cliFlags);
+            return { image: res.image, origin: res.data.origin, displayWidth: 0, displayHeight: 0, draft: false, job };
+        },
+        ({ image, origin, displayWidth, displayHeight, draft, job }) => {
+            if (disposed || !snapshot || snapshot.id !== job.snapId || doc.version !== job.docVersion) return;
+            snapshot.data.origin = origin;
+            send({ type: 'consoleFrame', id: snapshot.id, image, origin, displayWidth, displayHeight, draft });
+        },
+        (error, job) => {
+            if (!disposed && snapshot && snapshot.id === job.snapId) warn(error);
+        }
+    ) : null;
+
+    function scheduleConsoleFrame(phase) {
+        if (!consoleScheduler || !snapshot || doc.isClosed) return;
+        consoleScheduler.enqueue({
+            snapId: snapshot.id,
+            docVersion: doc.version,
+            text: doc.getText(),
+            hold: holdOriginal,
+            quality: phase === 'input' ? 'draft' : 'final'
+        });
+    }
+
     function publish(result, selected, newModel) {
         const { data, image } = result;
         snapshot = { version: doc.version, data, id: ++generation };
@@ -86,6 +185,7 @@ function bind(vscode, doc, panel, run) {
     }
     function refresh(delay = 0) {
         stop();
+        consoleScheduler?.invalidate();
         snapshot = undefined;
         const id = ++generation;
         send({ type: 'loading' });
@@ -95,7 +195,7 @@ function bind(vscode, doc, panel, run) {
                 if (disposed || generation !== id) return;
                 const version = doc.version;
                 controller = new AbortController();
-                const result = await compile(run, doc.getText(), base, root, controller.signal);
+                const result = await compileWithEffects(doc.getText(), controller.signal, 'final', holdOriginal);
                 if (!disposed && id === generation && doc.version === version) publish(result);
             } catch (e) {
                 if (!disposed && id === generation) warn(e, true);
@@ -129,7 +229,28 @@ function bind(vscode, doc, panel, run) {
     }
     async function receive(msg) {
         if (disposed || !workspace.isTrusted || !msg) return;
-        if (msg.type === 'ready') return refresh();
+        if (msg.type === 'ready') {
+            pushConsoleState();
+            effects?.probeBlood?.();
+            return refresh();
+        }
+        if (msg.type === 'consoleChange' && effects?.store) {
+            effects.store.set(docKey, msg.state, panelOrigin);
+            scheduleConsoleFrame(msg.phase === 'input' ? 'input' : 'commit');
+            return;
+        }
+        if (msg.type === 'consoleReset' && effects?.store) {
+            effects.store.reset(docKey, panelOrigin);
+            holdOriginal = false;
+            pushConsoleState();
+            scheduleConsoleFrame('commit');
+            return;
+        }
+        if (msg.type === 'consoleHold' && effects?.store) {
+            holdOriginal = Boolean(msg.active);
+            scheduleConsoleFrame(holdOriginal ? 'input' : 'commit');
+            return;
+        }
         if (writing) {
             if (msg.type === 'save') savePending = true;
             return;
@@ -174,7 +295,7 @@ function bind(vscode, doc, panel, run) {
             if (!patch) return send({ type: 'cancelled' });
             const next = text.slice(0, patch.start) + patch.text + text.slice(patch.end);
             if (next === text) return send({ type: 'cancelled' });
-            const result = await compile(run, next, base, root, task.signal);
+            const result = await compileWithEffects(next, task.signal, preview ? 'draft' : 'final', holdOriginal);
             if (!current()) return;
             if (doc.version !== snap.version || doc.isClosed) return refresh();
             if (preview) {
@@ -215,11 +336,38 @@ function bind(vscode, doc, panel, run) {
             if (saved === doc) send({ type: 'dirty', dirty: doc.isDirty });
             else if (/\.(model|toml)$/i.test(saved.uri.fsPath)) refresh(80);
         }),
-        workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('isoScene.executable')) refresh(); })
+        workspace.onDidChangeConfiguration(e => {
+            if (e.affectsConfiguration('isoScene.executable')
+                || e.affectsConfiguration('isoScene.trustBloodFilters')
+                || e.affectsConfiguration('isoScene.bloodFilters')
+                || e.affectsConfiguration('isoScene.bloodFilterParams')) {
+                pushConsoleState();
+                refresh();
+            }
+        })
     ];
+    const onStoreChange = (changedKey, _state, origin) => {
+        if (disposed || changedKey !== docKey || origin === panelOrigin) return;
+        pushConsoleState();
+        scheduleConsoleFrame('commit');
+    };
+    const onAvailability = () => {
+        if (disposed) return;
+        pushConsoleState();
+    };
+    if (effects?.store) {
+        effects.store.on('change', onStoreChange);
+        effects.store.on('availability', onAvailability);
+    }
     panel.onDidDispose(() => {
         disposed = true;
         stop();
+        consoleScheduler?.dispose();
+        if (effects?.store) {
+            effects.store.off('change', onStoreChange);
+            effects.store.off('availability', onAvailability);
+        }
+        effects?.previewClient?.closeDoc?.('layout:' + docKey);
         for (const subscription of subscriptions) subscription.dispose();
     });
 }

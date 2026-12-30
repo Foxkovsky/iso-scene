@@ -10,7 +10,9 @@ fn instance(rotation: u16, angle: f64) -> Instance {
             name: "leaf".into(),
             width: 2.0,
             depth: 1.0,
+            origin_shift: [0.0; 3],
             parts: Vec::new(),
+            source: None,
         }),
         at: [10.0, 20.0, 0.0],
         rotation,
@@ -178,4 +180,104 @@ fn a_decal_rotates_with_the_object_that_uses_it() {
         (y_min - 0.0).abs() < 1e-9 && (y_max - 2.0).abs() < 1e-9,
         "{decal:?}"
     );
+}
+
+#[test]
+fn part_frame_preserves_local_basis_through_use_rot_origin_and_turn() {
+    // Without PartFrame, `use pod at (3, 1, 0) rot 90;` flattens pod's geometry
+    // into parent coordinates and loses pod's authored origin and axes.
+    let source = r"
+        version 1;
+        object pod (2, 4) origin center {
+            box at (-1, -2, 0) size (2, 4, 1);
+        }
+        object carrier (10, 10) origin center {
+            use pod at (3, 1, 0) rot 90;
+        }
+        render iso;
+        scale 8;
+        place carrier at (12, 7, 2) rot 180 turn 35;
+    ";
+    let program = scene_syntax::parse(source).expect("parse");
+    let here = std::path::Path::new(".");
+    let scene = scene_core::compile_scene(&program, here, here).expect("compile");
+    let inst = &scene.instances[0];
+    let part = &inst.object.parts[0];
+    let w2l = inst.world_to_local_frame(part.frame);
+
+    // Every corner of the compiled primitive maps back into pod's exact authored
+    // bounds [-1..1, -2..2, 0..1], regardless of parent origin/rot/turn.
+    let bounds = part.primitive.local_bounds();
+    for x in [bounds.min[0], bounds.max[0]] {
+        for y in [bounds.min[1], bounds.max[1]] {
+            for z in [bounds.min[2], bounds.max[2]] {
+                let world = inst.to_world([x, y, z]);
+                let local = w2l.to_local(world);
+                assert!(
+                    (-1.0 - 1e-9..=1.0 + 1e-9).contains(&local[0])
+                        && (-2.0 - 1e-9..=2.0 + 1e-9).contains(&local[1])
+                        && (-1e-9..=1.0 + 1e-9).contains(&local[2]),
+                    "expected pod-local bounds [-1..1, -2..2, 0..1], got {local:?}"
+                );
+            }
+        }
+    }
+
+    // Pod's authored +X normal rotated 90 deg inside carrier becomes carrier +Y,
+    // then rotated by instance rot 180 + turn 35 into world space; w2l recovers +X!
+    let world_n = inst.world_normal([0.0, 1.0, 0.0]);
+    let local_n = w2l.to_local_normal(world_n);
+    assert!(
+        close(local_n, [1.0, 0.0, 0.0]),
+        "expected pod-local +X normal, got {local_n:?}"
+    );
+}
+
+#[test]
+fn direct_mirror_keeps_continuous_coords_while_mirrored_use_mirrors_child_frame() {
+    let source = r"
+        version 1;
+        object wing (4, 2) origin center {
+            box at (0, -1, 0) size (2, 2, 1);
+            mirror x;
+        }
+        object pod (1, 1) {
+            box at (0, 0, 0) size (1, 1, 1);
+        }
+        object twin (6, 2) origin center {
+            use pod at (1, -0.5, 0);
+            mirror x;
+        }
+        render iso;
+        scale 8;
+        place wing at (0, 0, 0);
+        place twin at (0, 0, 0);
+    ";
+    let program = scene_syntax::parse(source).expect("parse");
+    let here = std::path::Path::new(".");
+    let scene = scene_core::compile_scene(&program, here, here).expect("compile");
+
+    // Direct mirror in `wing`: original spans x in [0, 2], mirrored spans [-2, 0].
+    let wing = &scene.instances[0];
+    let orig_center = wing.object.parts[0].frame.to_local([3.0, 1.0, 0.5]); // canonical x=3 -> authored x=+1
+    let mir_center = wing.object.parts[1].frame.to_local([1.0, 1.0, 0.5]); // canonical x=1 -> authored x=-1
+    assert!(close(orig_center, [1.0, 0.0, 0.5]), "{orig_center:?}");
+    assert!(close(mir_center, [-1.0, 0.0, 0.5]), "{mir_center:?}");
+
+    // Mirrored `use pod` in `twin`: both pods map into pod's [0..1, 0..1, 0..1] space.
+    let twin = &scene.instances[1];
+    assert_eq!(twin.object.parts.len(), 2);
+    for (idx, part) in twin.object.parts.iter().enumerate() {
+        let b = part.primitive.local_bounds();
+        let center = [
+            b.min[0].midpoint(b.max[0]),
+            b.min[1].midpoint(b.max[1]),
+            b.min[2].midpoint(b.max[2]),
+        ];
+        let local = part.frame.to_local(center);
+        assert!(
+            close(local, [0.5, 0.5, 0.5]),
+            "pod {idx} local center should be (0.5,0.5,0.5), got {local:?}"
+        );
+    }
 }

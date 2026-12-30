@@ -20,6 +20,8 @@ mkdir -p "$scratch" "$(dirname "$out")"
 stage=$(mktemp -d "$scratch/iso-package-XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 cp -R editors/vscode/{*.js,package.json,language-configuration.json,LICENSE,README.md,media,syntaxes,.vscodeignore} "$stage/"
+# Ship the built-in Console filter so it works in clean projects with no filters/ directory.
+install -Dm644 filters/console.blood "$stage/filters/console.blood"
 # Ship the editable examples without the GitHub screenshots.
 mkdir -p "$stage/examples/studio"
 cp -R examples/studio/{*.scene,*.model,materials} "$stage/examples/studio/"

@@ -92,14 +92,11 @@ iso-scene render examples/workshop/generator.scene --view side --rotate 270 \
 
 ![Базовый рендер и постаревший рендер с patina рядом, с увеличенными в 2 раза деталями бака и рамы](examples/workshop/generator-finish.webp)
 
-> **Нужна сборка из исходников.** Blood-фильтры (`--filter`,
-> `filters/patina.blood`, `filters/console.blood`, `iso-scene guide`,
-> `iso-scene capabilities`) и панель Console есть в текущем дереве исходников
-> и не входят в опубликованный релиз 0.14.0; локальный VSIX, собранный из этого
-> дерева, тоже может показывать 0.14.0. Соберите CLI через
-> `cargo build --release` или `cargo install --path crates/scene-cli`; для
-> рендеров с фильтрами нужен компилятор Blood в `PATH` или `ISO_SCENE_BLOOD`.
-> Базовый рендер, этот README и первая сцена работают без Blood.
+> **Blood нужен только для фильтров.** Для базового рендера и
+> [первой сцены](#первая-сцена) достаточно [установить CLI](#установка).
+> Чтобы добавить потёртости, поместите `blood` в `PATH` или укажите путь к
+> компилятору в `ISO_SCENE_BLOOD`. Выполните `iso-scene capabilities --json`
+> и проверьте, что `extensions.blood_filters.available` равно `true`.
 
 ```bash
 iso-scene render examples/workshop/generator-close.scene --style pixel-art --palette 64 \
@@ -177,7 +174,7 @@ iso-scene render examples/first-scene.scene --pass normal -o normal.png
 ```bash
 git clone https://github.com/Foxkovsky/iso-scene
 cd iso-scene
-cargo install --path crates/scene-cli     # ставит команду `iso-scene`
+cargo install --locked --path crates/scene-cli
 ```
 
 Нужен Rust 1.85 или новее. Для CLI не нужны Python, Node и GPU. Для пересборки

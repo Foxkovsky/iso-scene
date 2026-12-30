@@ -1,0 +1,69 @@
+// IsoScene | Console — hand-tuned 48-ink finish.
+// iso-scene render room.scene --style maquette --supersample 1 --filter console.blood -o room.png
+// cells: surface samples per block. dither: 0..1. mix: 0..1.
+// Local coordinates lock the threshold pattern to the part. Light still changes.
+namespace console
+
+pub fn manifest() -> iso_filter.Manifest {
+    iso_filter.Manifest {
+        api_version: iso_filter.API_VERSION,
+        channels: iso_filter.CH_ALPHA | iso_filter.CH_LIT | iso_filter.CH_LOCAL_POS,
+    }
+}
+
+priv fn inks() -> Vec<iso_filter.Rgb> {
+    let v: Vec<u32> = [
+        0x141124u32,0x23182fu32,0x382542u32,0x553452u32,0x794865u32,0xa36a81u32,0xd3989bu32,0xf5cbbfu32,
+        0x24243bu32,0x353554u32,0x4c4e71u32,0x6a6b8cu32,0x898da8u32,0xb2b5cau32,0xdadae4u32,0xfffce7u32,
+        0x461e32u32,0x732f3du32,0xa44240u32,0xce5843u32,0xef7952u32,0xf9a265u32,0xffce86u32,0xffe6adu32,
+        0x432432u32,0x63373du32,0x895141u32,0xaf6e4du32,0xd69764u32,0xedbb8bu32,0xd5b395u32,0xf9e2c8u32,
+        0x143047u32,0x225060u32,0x36727bu32,0x5ca7a1u32,0x9ed6c4u32,0x455353u32,0x78825fu32,0xb3b07du32,
+        0x44333fu32,0x64505eu32,0x866969u32,0xa1837bu32,0xb6998bu32,0xccaea1u32,0xdac4b2u32,0xebe0cdu32,
+    ]
+    let pal = Vec.with_capacity<iso_filter.Rgb>(v.len())
+    for z in v { pal.push(iso_filter.rgb_hex(z)) }
+    pal
+}
+
+priv fn match_ink(c: iso_filter.Rgb, pal: Vec<iso_filter.Rgb>) -> iso_filter.Rgb {
+    let best = pal[0u64]
+    let err = 100.0f32
+    for i in 0u64..pal.len() {
+        let d = iso_filter.color_dist_sq(c, pal[i])
+        if d < err { err = d; best = pal[i] }
+    }
+    best
+}
+
+// Project the 3D lattice onto a Bayer matrix. Each axial face spans both
+// Bayer coordinates. Reduce signed coordinates modulo 4 before converting.
+priv fn mod4(n: i32) -> u64 { (((n % 4) + 4) % 4).to_u64() }
+
+pub fn apply(frame: iso_filter.Frame, params: iso_filter.Params, mut out: Vec<u8>) {
+    let pal = inks()
+    let cells = std.f32.clamp(params.get_f32("cells", 8.0f32), 0.125f32, 96.0f32)
+    let dither = iso_filter.clamp01(params.get_f32("dither", 0.63f32))
+    let blend = iso_filter.clamp01(params.get_f32("mix", 1.0f32))
+    for i in 0u64..frame.pixel_count() {
+        let alpha = frame.alpha_at(i)
+        if alpha == 0u8 { continue }
+        let p = frame.local_at(i)
+        let x = std.f32.floor(p.x * cells).to_i32()
+        let y = std.f32.floor(p.y * cells).to_i32()
+        let z = std.f32.floor(p.z * cells).to_i32()
+        let dot = iso_filter.bayer4(mod4(x) + mod4(z), mod4(y) + mod4(z))
+        let grain = iso_filter.hash3_f32(x,y,z,139u32)
+        let t = (dot * 0.56f32 + grain * 0.44f32 - 0.5f32) * 0.19f32 * dither
+        let c = frame.lit_at(i)
+        let l = iso_filter.luma(c)
+        let shadow = 1.0f32 - iso_filter.smoothstep(0.06f32,0.65f32,l)
+        let light = iso_filter.smoothstep(0.46f32,0.95f32,l)
+        let q = iso_filter.rgb(
+            c.r * 1.04f32 + 0.019f32 * shadow + t,
+            c.g * 0.98f32 - 0.038f32 * shadow + 0.025f32 * light + t,
+            c.b + 0.081f32 * shadow + 0.032f32 * light + t,
+        )
+        let painted = match_ink(iso_filter.clamp_rgb(q),pal)
+        iso_filter.put_rgba(mut out,i,iso_filter.lerp_rgb(c, painted, blend),alpha)
+    }
+}

@@ -449,6 +449,7 @@ dependencies = [
  "scene-core",
  "scene-export-sprites",
  "scene-export-tiled",
+ "scene-filter-blood",
  "scene-render",
  "scene-server",
  "scene-syntax",
@@ -498,6 +499,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "scene-filter-blood"
+version = "0.14.0"
+dependencies = [
+ "scene-render",
+ "toml",
+]
+
+[[package]]
 name = "scene-fs"
 version = "0.14.0"
 
@@ -522,6 +531,7 @@ dependencies = [
  "scene-core",
  "scene-export-sprites",
  "scene-export-tiled",
+ "scene-filter-blood",
  "scene-render",
  "scene-syntax",
  "scene-walls",

@@ -16,23 +16,47 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rayon::prelude::*;
-use scene_core::{CompiledObject, Instance, Primitive, SceneGraph, rotate_xy};
+use scene_core::{CompiledObject, Instance, PartFrame, Primitive, SceneGraph, rotate_xy};
 mod maquette;
-pub use maquette::{loft_layers, render_loft, render_loft_sprite};
+pub use maquette::{loft_layers, render_loft, render_loft_sprite, render_loft_with_origin};
 mod pixelart;
-pub use pixelart::{PixelPalette, pixel_art_layers, render_pixel_art};
+pub use pixelart::{
+    PixelPalette, pixel_art_layers, render_pixel_art, render_pixel_art_with_origin,
+};
 mod relight;
 mod shadows;
 
 pub use relight::{RenderPass, render_pass};
 
 pub use maquette::{
-    MAX_SUPERSAMPLE, MaquetteOptions, maquette_layers, render_lit_sprite, render_maquette,
-    render_maquette_sprite, render_voxel_maquette,
+    FrozenAssets, MAX_SUPERSAMPLE, MaquetteOptions, maquette_layers, render_filter_base_gbuffer,
+    render_filtered, render_filtered_layers, render_filtered_sprite, render_gbuffer,
+    render_gbuffer_with_assets, render_lit_sprite, render_maquette, render_maquette_sprite,
+    render_maquette_with_origin, render_voxel_maquette,
 };
 
+/// Render an isometric scene in any [`Style`], returning both the image and its
+/// pixel origin (top-left offset subtracted from projected world points).
+///
+/// # Errors
+///
+/// Returns the diagnostics of the selected style renderer.
+pub fn render_style_with_origin(
+    scene: &SceneGraph,
+    style: Style,
+    options: MaquetteOptions,
+) -> Result<(Image, [f64; 2]), Diagnostic> {
+    match style {
+        Style::Pixel => render_with_origin(scene),
+        Style::Maquette => render_maquette_with_origin(scene, options),
+        Style::PixelArt(palette) => render_pixel_art_with_origin(scene, options, palette),
+        Style::Loft => render_loft_with_origin(scene, options),
+    }
+}
+
 use scene_render::{
-    Framebuffer, ImageMap, MeshFace, Palette, Shape, Texture, builtin, read_png, region_of,
+    Framebuffer, ImageMap, MeshFace, Palette, ShadeMap, Shape, Texture, TextureSpace, builtin,
+    read_png, region_of,
 };
 use scene_syntax::Diagnostic;
 use scene_syntax::ast::{Background, RenderKind};
@@ -537,17 +561,47 @@ fn prepare_with(
     for (face, points) in faces.iter().zip(projected.clone()) {
         for index in 1..points.len().saturating_sub(1) {
             let material_image = face.texture.as_ref().and_then(|texture| {
-                texture.image.as_ref().map(|image| ImageMap {
-                    image: Arc::clone(image),
-                    uv: [
-                        texture_uv(face.points[0], face.normal, texture.scale, image),
-                        texture_uv(face.points[index], face.normal, texture.scale, image),
-                        texture_uv(face.points[index + 1], face.normal, texture.scale, image),
-                    ],
-                    repeat: true,
-                    tint: face.texture_tint,
-                    opaque: true,
-                    glow: 0,
+                texture.image.as_ref().map(|image| {
+                    let (p0, p1, p2, normal) = if texture.space == TextureSpace::Local {
+                        if let Some((frame, local_normal)) = face.local_frame.as_deref() {
+                            (
+                                frame.to_local(face.points[0]),
+                                frame.to_local(face.points[index]),
+                                frame.to_local(face.points[index + 1]),
+                                *local_normal,
+                            )
+                        } else {
+                            (
+                                face.points[0],
+                                face.points[index],
+                                face.points[index + 1],
+                                face.normal,
+                            )
+                        }
+                    } else {
+                        (
+                            face.points[0],
+                            face.points[index],
+                            face.points[index + 1],
+                            face.normal,
+                        )
+                    };
+                    let aspect = f64::from(image.height.max(1)) / f64::from(image.width.max(1));
+                    Box::new(ImageMap {
+                        image: Arc::clone(image),
+                        uv: [
+                            texture.face_uv(p0, normal, image),
+                            texture.face_uv(p1, normal, image),
+                            texture.face_uv(p2, normal, image),
+                        ],
+                        quantize_uv: texture
+                            .texels_per_block
+                            .map(|d| [d * texture.scale, d * texture.scale * aspect]),
+                        repeat: true,
+                        tint: face.texture_tint,
+                        opaque: true,
+                        glow: 0,
+                    })
                 })
             });
             let procedural = face.image.is_none()
@@ -561,23 +615,51 @@ fn prepare_with(
                 shade: procedural
                     .then(|| {
                         face.texture.clone().map(|texture| {
-                            (
+                            let (p0, p1, p2, normal) = if texture.space == TextureSpace::Local {
+                                if let Some((frame, local_normal)) = face.local_frame.as_deref() {
+                                    (
+                                        frame.to_local(face.points[0]),
+                                        frame.to_local(face.points[index]),
+                                        frame.to_local(face.points[index + 1]),
+                                        *local_normal,
+                                    )
+                                } else {
+                                    (
+                                        face.points[0],
+                                        face.points[index],
+                                        face.points[index + 1],
+                                        face.normal,
+                                    )
+                                }
+                            } else {
+                                (
+                                    face.points[0],
+                                    face.points[index],
+                                    face.points[index + 1],
+                                    face.normal,
+                                )
+                            };
+                            ShadeMap {
                                 texture,
-                                [face.points[0], face.points[index], face.points[index + 1]],
-                            )
+                                points: [p0, p1, p2],
+                                normal: [normal[0] as f32, normal[1] as f32, normal[2] as f32],
+                            }
                         })
                     })
                     .flatten(),
                 image: face
                     .image
                     .as_ref()
-                    .map(|decal| ImageMap {
-                        image: Arc::clone(&decal.image),
-                        uv: [decal.uv[0], decal.uv[index], decal.uv[index + 1]],
-                        repeat: false,
-                        tint: face.color,
-                        opaque: false,
-                        glow: decal.glow,
+                    .map(|decal| {
+                        Box::new(ImageMap {
+                            image: Arc::clone(&decal.image),
+                            uv: [decal.uv[0], decal.uv[index], decal.uv[index + 1]],
+                            quantize_uv: None,
+                            repeat: false,
+                            tint: face.color,
+                            opaque: false,
+                            glow: decal.glow,
+                        })
                     })
                     .or(material_image),
                 alpha: 255,
@@ -1210,6 +1292,7 @@ struct DecalFace {
 struct Face {
     points: Vec<[f64; 3]>,
     normal: [f64; 3],
+    local_frame: Option<Box<(PartFrame, [f64; 3])>>,
     color: [u8; 3],
     line: [u8; 3],
     line_width: f64,
@@ -1311,6 +1394,7 @@ fn collect_faces(
                         .map(|point| world_point(*point, instance))
                         .collect(),
                     normal: [0.0, 0.0, 1.0],
+                    local_frame: None,
                     color: [255, 255, 255],
                     line: [0, 0, 0],
                     line_width: 1.0,
@@ -1332,13 +1416,20 @@ fn collect_faces(
                 continue;
             }
             let palette = palette_for(part.material.as_deref(), scene, palettes)?;
+            let needs_local = palette
+                .texture
+                .as_ref()
+                .is_some_and(|t| t.space == TextureSpace::Local);
+            let world_to_local = needs_local.then(|| instance.world_to_local_frame(part.frame));
             for MeshFace {
                 points,
-                normal,
+                normal: mesh_normal,
                 outline,
             } in scene_render::mesh::surface_faces(&part.primitive, palette.edge_radius)
             {
-                let normal = instance.world_normal(normal);
+                let local_frame = world_to_local
+                    .map(|frame| Box::new((frame, part.frame.to_local_normal(mesh_normal))));
+                let normal = instance.world_normal(mesh_normal);
                 let points: Vec<[f64; 3]> = points
                     .into_iter()
                     .map(|point| world_point(point, instance))
@@ -1347,6 +1438,7 @@ fn collect_faces(
                 faces.push(Face {
                     points,
                     normal,
+                    local_frame,
                     color: pass.color(normal, &palette, light),
                     line: palette.line,
                     line_width: palette.outline_width,
@@ -1392,6 +1484,7 @@ fn collect_faces(
                 [0.0, depth, 0.0],
             ],
             normal,
+            local_frame: None,
             color: pass.color(normal, &palette, light),
             line: palette.line,
             line_width: palette.outline_width,
@@ -1734,19 +1827,6 @@ fn weld_groups(faces: &mut Vec<Face>) {
     }
 }
 
-fn texture_uv(point: [f64; 3], normal: [f64; 3], scale: f64, image: &Image) -> [f64; 2] {
-    let (u_axis, v_axis) =
-        if normal[2].abs() >= normal[0].abs() && normal[2].abs() >= normal[1].abs() {
-            (0, 1)
-        } else if normal[0].abs() >= normal[1].abs() {
-            (1, 2)
-        } else {
-            (0, 2)
-        };
-    let aspect = f64::from(image.height.max(1)) / f64::from(image.width.max(1));
-    [point[u_axis] / scale, point[v_axis] / (scale * aspect)]
-}
-
 fn iso_color(
     normal: &[f64; 3],
     palette: &Palette,
@@ -1785,11 +1865,11 @@ fn palette_for(
     palettes: &BTreeMap<String, Palette>,
 ) -> Result<Palette, Diagnostic> {
     let name = name.unwrap_or("wood");
-    if let Some(palette) = builtin(name) {
-        return Ok(palette);
-    }
     if let Some(palette) = palettes.get(name) {
         return Ok(palette.clone());
+    }
+    if let Some(palette) = builtin(name) {
+        return Ok(palette);
     }
     if scene.materials.contains_key(name) {
         return Err(error("E0601", format!("material `{name}` was not loaded")));
@@ -1823,6 +1903,7 @@ mod tests {
         Face {
             points,
             normal: [0.0, 0.0, 1.0],
+            local_frame: None,
             color: [128, 128, 128],
             line: [30, 32, 38],
             line_width: 1.0,

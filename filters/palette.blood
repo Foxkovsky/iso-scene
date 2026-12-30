@@ -1,0 +1,144 @@
+// Curated pixel-art palette quantization, warm-light / cool-shadow grading
+// and controlled ordered Bayer dithering filter.
+//
+// Requests only lightweight channels (`LIT | ALPHA | SHADE | AO`) so unused
+// geometric channels are never allocated or transferred.
+//
+// Parameters:
+//   colors=64       (16|32|64|128)  palette size (nested ramps)
+//   warmth=0.30     (0..1)          warm highlight shift
+//   coolness=0.35   (0..1)          cool shadow shift
+//   dither=0.18     (0..1)          4x4 Bayer ordered dithering amplitude
+//   steps=0         (0..16)         optional pre-palette tonal posterization
+namespace palette
+
+pub fn manifest() -> iso_filter.Manifest {
+    iso_filter.Manifest {
+        api_version: iso_filter.API_VERSION,
+        channels: iso_filter.CH_LIT
+            | iso_filter.CH_ALPHA
+            | iso_filter.CH_SHADE
+            | iso_filter.CH_AO,
+    }
+}
+
+// Nested 128-color painterly pixel-art palette:
+//   0..16:  core silhouette ink, warm earth/rust/gold, cool steel/teal, highlight
+//  16..32:  expanded warm ochre, olive, slate blue and shadow steps
+//  32..64:  classic isometric furniture, wood, copper, fabric and glass ramps
+//  64..128: extended fine neutrals, pastel highlights, foliage and deep shadows
+priv fn build_palette(count: u64) -> Vec<iso_filter.Rgb> {
+    let hexes: Vec<u32> = [
+        // --- 16 core ---
+        0x211e23u32, 0x38273au32, 0x583633u32, 0x854935u32,
+        0xb7623fu32, 0xdf924au32, 0xf5c561u32, 0xfff0c8u32,
+        0x252734u32, 0x474a57u32, 0x767d82u32, 0xb5bcb4u32,
+        0x233b4au32, 0x466d74u32, 0x7fa59bu32, 0x557548u32,
+        // --- 32 ---
+        0x2d242bu32, 0x48322fu32, 0x703e32u32, 0xa25a37u32,
+        0xd27f48u32, 0xf0ad5du32, 0xffdca0u32, 0x993538u32,
+        0xd45542u32, 0x323747u32, 0x5d626eu32, 0x949a96u32,
+        0xd8d7c6u32, 0x315364u32, 0x628c8bu32, 0x8cb369u32,
+        // --- 64 ---
+        0x171822u32, 0x403031u32, 0x64453bu32, 0x8d634bu32,
+        0xb58662u32, 0xd8ad82u32, 0xf2d6aeu32, 0x5a252fu32,
+        0x822f37u32, 0xb8423cu32, 0xe86f49u32, 0xff9b62u32,
+        0x62402eu32, 0x8b5632u32, 0xbc7d39u32, 0xe8ad47u32,
+        0xffd478u32, 0x343338u32, 0x525558u32, 0x6f684eu32,
+        0x8e845fu32, 0xb1a676u32, 0xc8c8b6u32, 0xede6d0u32,
+        0x1c2b3bu32, 0x2c4354u32, 0x3d5c6cu32, 0x587f8cu32,
+        0x89a9aeu32, 0xbcd3d2u32, 0x344d38u32, 0x6c9354u32,
+        // --- 128 ---
+        0x12131bu32, 0x281e28u32, 0x3e2d35u32, 0x543c3eu32,
+        0x6f4d48u32, 0x8c6257u32, 0xaa7b6au32, 0xc99982u32,
+        0xe5baa1u32, 0xf9dcc4u32, 0x48261eu32, 0x683622u32,
+        0x8a4829u32, 0xae5f33u32, 0xd07a3eu32, 0xeb9c52u32,
+        0xf9bf74u32, 0xffe3a8u32, 0x4a4034u32, 0x62563eu32,
+        0x796c4du32, 0x928561u32, 0xa99f78u32, 0xc8bc8eu32,
+        0xddd0a1u32, 0xf4e8beu32, 0x243442u32, 0x354b5cu32,
+        0x486475u32, 0x618291u32, 0x7fa0abu32, 0xa3c0c4u32,
+        0xcbe0dfu32, 0xe8f3eeu32, 0x1b2c2au32, 0x28433du32,
+        0x395e52u32, 0x507d6au32, 0x6d9c82u32, 0x92bb9cu32,
+        0xb8d7b8u32, 0xdcebd2u32, 0x2c3c28u32, 0x445c34u32,
+        0x5e7d40u32, 0x7ea04eu32, 0xa4be60u32, 0xc9d97cu32,
+        0xe7eba2u32, 0x362b47u32, 0x514063u32, 0x6f5980u32,
+        0x91789eu32, 0xb59cbdu32, 0xd8c3dbu32, 0xf3e4f2u32,
+        0x22252eu32, 0x3a3e4au32, 0x575c68u32, 0x797f8au32,
+        0x9ea4adu32, 0xc5c9ceu32, 0xe4e6e6u32, 0xfafaf6u32,
+    ]
+    let limit = if count <= 16u64 { 16u64 }
+        else if count <= 32u64 { 32u64 }
+        else if count <= 64u64 { 64u64 }
+        else { 128u64 }
+    let pal = Vec.with_capacity<iso_filter.Rgb>(limit)
+    for i in 0u64..limit {
+        pal.push(iso_filter.rgb_hex(hexes[i]))
+    }
+    pal
+}
+
+priv fn nearest_color(c: iso_filter.Rgb, pal: Vec<iso_filter.Rgb>) -> iso_filter.Rgb {
+    let best_d: f32 = 1.0e9f32
+    let best = pal[0u64]
+    let n = pal.len()
+    for i in 0u64..n {
+        let cand = pal[i]
+        let d = iso_filter.color_dist_sq(c, cand)
+        if d < best_d {
+            best_d = d
+            best = cand
+        }
+    }
+    best
+}
+
+pub fn apply(frame: iso_filter.Frame, params: iso_filter.Params, mut out: Vec<u8>) {
+    let size = params.get_u64("colors", params.get_u64("size", 64u64))
+    let warmth = iso_filter.clamp01(params.get_f32("warmth", 0.30f32))
+    let coolness = iso_filter.clamp01(params.get_f32("coolness", 0.35f32))
+    let dither = iso_filter.clamp01(params.get_f32("dither", 0.14f32))
+    let steps = params.get_u64("steps", 0u64)
+
+    let pal = build_palette(size)
+    let w = frame.width
+    let h = frame.height
+
+    for y in 0u64..h {
+        for x in 0u64..w {
+            let idx = y * w + x
+            let alpha = frame.alpha_at(idx)
+            if alpha == 0u8 { continue }
+
+            let c = frame.lit_at(idx)
+            let lum = iso_filter.luma(c)
+            let shade = frame.shade_at(idx)
+            let ao = frame.ao_at(idx)
+
+            // Warm sunlit lights & cool deep shadows.
+            let warm_k = iso_filter.clamp01((lum - 0.45f32) * 1.4f32) * (0.4f32 + 0.6f32 * shade) * warmth
+            let cool_k = iso_filter.clamp01((0.55f32 - lum) * 1.5f32) * (0.45f32 + 0.55f32 * (1.0f32 - ao)) * coolness
+            c = iso_filter.rgb(
+                c.r + 0.08f32 * warm_k - 0.04f32 * cool_k,
+                c.g + 0.04f32 * warm_k - 0.02f32 * cool_k,
+                c.b - 0.06f32 * warm_k + 0.07f32 * cool_k,
+            )
+
+            // Optional stepped tonal banding before palette matching.
+            if steps >= 2u64 {
+                let s = steps.to_f32()
+                let nl = std.f32.max(iso_filter.luma(c), 1.0e-4f32)
+                let ql = std.f32.floor(nl * s + 0.5f32) / s
+                c = iso_filter.scale_rgb(c, ql / nl)
+            }
+
+            // Controlled 4x4 Bayer ordered dithering.
+            if dither > 0.001f32 {
+                let b = (iso_filter.bayer4(x, y) - 0.5f32) * dither * 0.14f32
+                c = iso_filter.rgb(c.r + b, c.g + b, c.b + b)
+            }
+
+            let matched = nearest_color(iso_filter.clamp_rgb(c), pal)
+            iso_filter.put_rgba(mut out, idx, matched, alpha)
+        }
+    }
+}

@@ -43,6 +43,9 @@ pub struct ImageMap {
     pub image: Arc<Image>,
     /// UV coordinates of the triangle's three points, in image space.
     pub uv: [[f64; 2]; 3],
+    /// Optional UV cell density `[texels_per_u, texels_per_v]` for cell-center
+    /// quantization (`texels_per_block`); `None` keeps continuous sampling.
+    pub quantize_uv: Option<[f64; 2]>,
     /// Tiling: material textures wrap, decals clamp at the image edge.
     pub repeat: bool,
     /// Multiplied into the sampled colour; white keeps the image as is.
@@ -51,6 +54,16 @@ pub struct ImageMap {
     pub opaque: bool,
     /// Bloom mask for the image, 0..=255.
     pub glow: u8,
+}
+
+/// Procedural texture parameters bound to a triangle in either world or local space.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShadeMap {
+    pub texture: Texture,
+    /// Triangle vertices in the texture's coordinate space (`world` or `local`).
+    pub points: [[f64; 3]; 3],
+    /// Face normal in the same coordinate space (used for inward bias on coarsening).
+    pub normal: [f32; 3],
 }
 
 /// Alternate ink inside the projected silhouette. No ink leaves the face texture visible.
@@ -65,12 +78,12 @@ pub struct InnerInk {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
     /// A flat triangle, optionally shaded by a procedural texture evaluated at
-    /// the interpolated world position, or covered by an image.
+    /// the interpolated surface position, or covered by an image.
     Triangle {
         points: [[f64; 3]; 3],
         color: [u8; 3],
-        shade: Option<(Texture, [[f64; 3]; 3])>,
-        image: Option<ImageMap>,
+        shade: Option<ShadeMap>,
+        image: Option<Box<ImageMap>>,
         /// Flat-colour opacity; images carry their own alpha.
         alpha: u8,
         /// Added to the depth before testing; used to lift decals off a wall.
@@ -194,7 +207,11 @@ impl Framebuffer {
         color: [u8; 3],
         texture: Texture,
     ) {
-        let shade = (texture, world);
+        let shade = ShadeMap {
+            texture,
+            points: world,
+            normal: [0.0, 0.0, 1.0],
+        };
         self.whole()
             .triangle(a, b, c, color, Some(&shade), None, 255, 0.0, 0);
     }
@@ -321,7 +338,7 @@ impl Band<'_> {
                 *c,
                 *color,
                 shade.as_ref(),
-                image.as_ref(),
+                image.as_deref(),
                 *alpha,
                 *bias,
                 *glow,
@@ -357,7 +374,7 @@ impl Band<'_> {
         b: [f64; 3],
         c: [f64; 3],
         base: [u8; 3],
-        shade: Option<&(Texture, [[f64; 3]; 3])>,
+        shade: Option<&ShadeMap>,
         image: Option<&ImageMap>,
         alpha: u8,
         bias: f64,
@@ -444,14 +461,7 @@ impl Band<'_> {
                     }
                     self.depth[index] = z;
                     let color = match shade {
-                        Some((texture, world)) => {
-                            let point = [
-                                u * world[0][0] + v * world[1][0] + w * world[2][0],
-                                u * world[0][1] + v * world[1][1] + w * world[2][1],
-                                u * world[0][2] + v * world[1][2] + w * world[2][2],
-                            ];
-                            texture.shade(base, point)
-                        }
+                        Some(map) => shade_pixel(map, base, u, v, w),
                         None => base,
                     };
                     if alpha == 255 {
@@ -591,7 +601,36 @@ fn scale_glow(glow: u8, alpha: u8) -> u8 {
     ((u16::from(glow) * u16::from(alpha) + 127) / 255) as u8
 }
 
+#[inline]
+fn shade_pixel(map: &ShadeMap, base: [u8; 3], u: f64, v: f64, w: f64) -> [u8; 3] {
+    let point = [
+        u * map.points[0][0] + v * map.points[1][0] + w * map.points[2][0],
+        u * map.points[0][1] + v * map.points[1][1] + w * map.points[2][1],
+        u * map.points[0][2] + v * map.points[1][2] + w * map.points[2][2],
+    ];
+    if map.texture.texels_per_block.is_some() {
+        map.texture.shade_at(
+            base,
+            point,
+            [
+                f64::from(map.normal[0]),
+                f64::from(map.normal[1]),
+                f64::from(map.normal[2]),
+            ],
+        )
+    } else {
+        map.texture.shade(base, point)
+    }
+}
+
 fn sample(map: &ImageMap, uv: [f64; 2]) -> [u8; 4] {
+    let uv = match map.quantize_uv {
+        Some([qu, qv]) => [
+            crate::material::quantize_center(uv[0], qu),
+            crate::material::quantize_center(uv[1], qv),
+        ],
+        None => uv,
+    };
     let width = map.image.width.max(1);
     let height = map.image.height.max(1);
     let (u, v) = if map.repeat {
@@ -724,6 +763,8 @@ mod tests {
             strength: 0.1,
             seed: 3.0,
             image: None,
+            space: crate::material::TextureSpace::World,
+            texels_per_block: None,
         };
         let mut shapes = Vec::new();
         for index in 0..600 {
@@ -742,7 +783,11 @@ mod tests {
                 Shape::Triangle {
                     points: [a, b, c],
                     color: [(index % 255) as u8, 90, 160],
-                    shade: (index % 3 == 0).then_some((texture.clone(), [a, b, c])),
+                    shade: (index % 3 == 0).then(|| ShadeMap {
+                        texture: texture.clone(),
+                        points: [a, b, c],
+                        normal: [0.0, 0.0, 1.0],
+                    }),
                     image: None,
                     alpha: 255,
                     bias: 0.0,
@@ -764,10 +809,17 @@ mod tests {
                 Shape::Triangle {
                     points: [a, b, c],
                     color,
-                    shade: Some((texture, world)),
+                    shade: Some(map),
                     ..
                 } => {
-                    sequential.triangle_textured(*a, *b, *c, *world, *color, texture.clone());
+                    sequential.triangle_textured(
+                        *a,
+                        *b,
+                        *c,
+                        map.points,
+                        *color,
+                        map.texture.clone(),
+                    );
                 }
                 Shape::Line {
                     a, b, color, bias, ..

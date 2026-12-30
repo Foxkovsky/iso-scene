@@ -4,11 +4,13 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use scene_backend_iso::{MAX_SUPERSAMPLE, MaquetteOptions, Style};
 use scene_core::SceneLayout;
 use scene_syntax::ast::RenderKind;
 use serde_json::{Value, json};
 
 use crate::common::{Args, Parsed, create_parent, project_root_for, read, report, usage};
+use crate::filters::FilterArgs;
 
 pub(crate) fn layout(args: Vec<String>) -> ExitCode {
     match run(args) {
@@ -18,14 +20,48 @@ pub(crate) fn layout(args: Vec<String>) -> ExitCode {
 }
 
 fn run(args: Vec<String>) -> Parsed<()> {
-    let mut args = Args::new(args).hints(&[("--out", "a PNG path"), ("--base", "a directory")]);
+    let mut args = Args::new(args).hints(&[
+        ("--out", "a PNG path"),
+        ("--base", "a directory"),
+        ("--style", "pixel, pixel-art, loft or maquette"),
+        ("--palette", "32, 64 or 128"),
+        ("--supersample", "1..=4"),
+        ("--filter", "path to a .blood filter"),
+        ("--filter-param", "key=value"),
+        ("--filter-config", "TOML filter pipeline file"),
+        ("--filter-timeout", "milliseconds (100..=300000)"),
+    ]);
     let mut path = None;
     let mut base = None;
     let mut output = None;
+    let mut style = Style::Pixel;
+    let mut palette = None;
+    let mut supersample = None;
+    let mut filter_args = FilterArgs::default();
     while let Some(arg) = args.next() {
+        if filter_args.consume(&arg, &mut args)? {
+            continue;
+        }
         match arg.as_str() {
             "--out" | "-o" => output = Some(PathBuf::from(args.value("--out")?)),
             "--base" => base = Some(PathBuf::from(args.value("--base")?)),
+            "--style" => {
+                let raw = args.value("--style")?;
+                style = Style::parse(&raw).ok_or_else(|| {
+                    usage(format!(
+                        "invalid style `{raw}`; use pixel, pixel-art, loft or maquette"
+                    ))
+                })?;
+            }
+            "--palette" => palette = Some(args.value("--palette")?),
+            "--supersample" => {
+                let value: u32 = args.parse(
+                    "--supersample",
+                    |v: &u32| (1..=MAX_SUPERSAMPLE).contains(v),
+                    |v| format!("invalid supersample `{v}`; use 1..={MAX_SUPERSAMPLE}"),
+                )?;
+                supersample = Some(value);
+            }
             _ if path.is_none()
                 && Path::new(&arg)
                     .extension()
@@ -40,6 +76,9 @@ fn run(args: Vec<String>) -> Parsed<()> {
             }
         }
     }
+    let style = style.with_palette(palette.as_deref()).map_err(usage)?;
+    let supersample = supersample.unwrap_or_else(|| style.supersample());
+    let filter = filter_args.compile()?;
     let path = path.ok_or_else(|| usage("`layout` needs a .scene file"))?;
     let output = output
         .filter(|file| {
@@ -62,8 +101,14 @@ fn run(args: Vec<String>) -> Parsed<()> {
     let image = !scene.instances.is_empty() || scene.floor.is_some();
     let origin = if image {
         scene.render = RenderKind::Iso;
-        let (png, offset) = scene_backend_iso::render_with_origin(scene)
-            .map_err(|error| report(&path, &source, &error))?;
+        let opts = MaquetteOptions { supersample };
+        let (png, offset) = if let Some(chain) = &filter {
+            scene_backend_iso::render_filtered(scene, style, opts, chain)
+                .map_err(|error| report(&path, &source, &error))?
+        } else {
+            scene_backend_iso::render_style_with_origin(scene, style, opts)
+                .map_err(|error| report(&path, &source, &error))?
+        };
         create_parent(&output)?;
         scene_render::write_png(&png, &output).map_err(usage)?;
         // The rasterizer subtracts its top-left offset from projected points.
@@ -72,6 +117,50 @@ fn run(args: Vec<String>) -> Parsed<()> {
         [0.0; 2]
     };
     write_layout(&layout, origin, image).map_err(usage)
+}
+
+/// Build the JSON payload describing a [`SceneLayout`] with the exact `origin`
+/// of the rendered frame (used by both `layout` and `preview-server`).
+#[must_use]
+pub(crate) fn layout_json(layout: &SceneLayout, origin: [f64; 2], image: bool) -> Value {
+    let scene = &layout.scene;
+    let models: Vec<Value> = layout
+        .objects
+        .values()
+        .map(|object| {
+            json!({
+                "name": object.name,
+                "width": object.width,
+                "depth": object.depth,
+                "height": object.local_bounds().size()[2],
+            })
+        })
+        .collect();
+    let instances: Vec<Value> = scene
+        .instances
+        .iter()
+        .zip(&layout.spans)
+        .map(|(instance, span)| {
+            let bounds = instance.world_bounds();
+            json!({
+                "name": instance.object.name,
+                "at": instance.at,
+                "rotation": instance.rotation,
+                "turn": instance.angle,
+                "min": bounds.min,
+                "max": bounds.max,
+                "span": span.map(|range| [range.start, range.end]),
+            })
+        })
+        .collect();
+    json!({
+        "scale": scene.scale,
+        "origin": origin,
+        "canvas": scene.canvas,
+        "image": image,
+        "models": models,
+        "instances": instances,
+    })
 }
 
 // Stream the arrays in bounded space: one short loop can emit 100,000 instances.

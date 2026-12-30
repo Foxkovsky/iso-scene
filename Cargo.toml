@@ -5,6 +5,7 @@ members = [
     "crates/scene-syntax",
     "crates/scene-core",
     "crates/scene-render",
+    "crates/scene-filter-blood",
     "crates/scene-walls",
     "crates/scene-backend-iso",
     "crates/scene-backend-ortho",

@@ -1,0 +1,500 @@
+// Model-space weathering, patina and painterly pixel-art grading filter.
+//
+// Effects are strictly separated into two categories:
+//   1. Model-space (view- and rotation-invariant):
+//      - paint wear / exposed primer & metal (`wear`)
+//      - clustered rust / oxidation (`rust`)
+//      - surface grime / aging / vertical weathering streaks (`grime`)
+//      - organic wood grain and cloth micro-texture
+//      Computed purely from 3D object-local coordinates (`local_pos`),
+//      vertical normal component (`normal.z`), stable `material_id` and `seed`.
+//   2. Screen-space / view-dependent:
+//      - warm sunlit highlights and cool shadow color grading
+//      - subtle pixel-art bevel highlights and crease darkening
+//      - diagonal glass sky reflections and glints
+//      - crisp 1px silhouette outline (optional, `outline=1`)
+//
+// Universal: works on any iso-scene model using G-buffer material metadata and
+// perceptual color properties without hardcoding model-specific pigments.
+//
+// Parameters:
+//   rust=0.35       (0..1)  rust / oxidation intensity
+//   wear=0.55       (0..1)  chipped paint / edge wear intensity
+//   grime=0.35      (0..1)  aging, soot and crevice darkening
+//   metal=0.45      (0..1)  exposed bare metal / metallic sheen
+//   scale=1.0       (>0)    3D noise frequency multiplier
+//   seed=42         (u64)   deterministic random seed
+//   outline=1       (0|1)   draw crisp 1px exterior silhouette contour
+//   steps=9         (0..16) stepped tonal bands (0 disables quantization)
+//   mode=final      (final|mask|wear|rust|grime)
+//                   `mask` outputs pure model-space (R=wear, G=rust, B=grime)
+//                   for view-invariance verification.
+namespace patina
+
+pub fn manifest() -> iso_filter.Manifest {
+    iso_filter.Manifest {
+        api_version: iso_filter.API_VERSION,
+        channels: iso_filter.CH_ALBEDO
+            | iso_filter.CH_LIT
+            | iso_filter.CH_NORMAL
+            | iso_filter.CH_DEPTH
+            | iso_filter.CH_LOCAL_POS
+            | iso_filter.CH_MATERIAL_ID
+            | iso_filter.CH_OBJECT_ID
+            | iso_filter.CH_ALPHA
+            | iso_filter.CH_SHADE
+            | iso_filter.CH_AO,
+    }
+}
+
+@derive(Copy)
+priv struct DamageMasks {
+    wear: f32
+    rust: f32
+    grime: f32
+    grain: f32
+}
+
+priv fn looks_like_glass(mat: iso_filter.Material, _albedo: iso_filter.Rgb) -> bool {
+    if mat.is_glass() { return true }
+    if mat.is_wood() || mat.is_fabric() || mat.is_floor() || mat.is_emissive() { return false }
+    // Only glossy non-metallic dielectric materials without a glass flag count as glass.
+    mat.specular >= 0.40f32 && mat.roughness <= 0.30f32 && mat.metallic <= 0.10f32
+}
+
+priv fn looks_like_dark_trim(albedo: iso_filter.Rgb) -> bool {
+    iso_filter.luma(albedo) < 0.16f32
+}
+
+priv fn looks_like_metal(mat: iso_filter.Material, albedo: iso_filter.Rgb) -> bool {
+    if mat.metallic >= 0.35f32 { return true }
+    if mat.is_wood() || mat.is_fabric() || mat.is_glass() { return false }
+    let hsv = iso_filter.rgb_to_hsv(albedo)
+    hsv.y < 0.15f32 && hsv.z >= 0.18f32 && hsv.z <= 0.78f32
+}
+
+// ===========================================================================
+// LAYER 1: PURE MODEL-SPACE WEATHERING (100% view- and rotation-invariant)
+// ===========================================================================
+
+@overflow(wrap)
+priv fn model_space_damage(
+    loc: iso_filter.Vec3,
+    up_z: f32,
+    mat: iso_filter.Material,
+    albedo: iso_filter.Rgb,
+    rust_amt: f32,
+    wear_amt: f32,
+    grime_amt: f32,
+    freq_scale: f32,
+    px: f32,
+    seed: u32,
+) -> DamageMasks {
+    if mat.is_emissive() {
+        return DamageMasks { wear: 0.0f32, rust: 0.0f32, grime: 0.0f32, grain: 0.5f32 }
+    }
+
+    let s = std.f32.max(freq_scale, 0.05f32)
+    let lx = loc.x
+    let ly = loc.y
+    let lz = loc.z
+
+    // Object-continuous seeds so adjacent/mirrored panels share one seamless
+    // 3D field without boundary jumps.
+    let s_rust = seed ^ 0x9e3779b1u32
+    let s_cell = seed ^ 0x7f4a7c15u32
+    let s_wear = seed ^ 0xb5297a4du32
+    let s_grime = seed ^ 0x45d9f3b1u32
+    let s_grain = seed ^ 0x27d4eb2fu32
+
+    // Band-limited 3D fields: octaves finer than the screen pixel footprint
+    // smoothly attenuate so rotating the camera/object never shimmers.
+    let macro_n = iso_filter.fbm3d_px(lx, ly, lz, s_rust, 3u64, 0.90f32 * s, px)
+    let cell_freq = std.f32.min(1.35f32 * s, 0.24f32 / std.f32.max(px, 0.02f32))
+    let cell_inv = 1.0f32 - iso_filter.worley3d(lx * cell_freq, ly * cell_freq, lz * cell_freq, s_cell)
+    let scratch = iso_filter.ridged3d_px(lx, ly, lz * 0.72f32, s_wear, 2u64, 1.15f32 * s, px)
+    let streak = iso_filter.fbm3d_px(lx, ly, lz * 0.36f32, s_grime, 2u64, 1.35f32 * s, px)
+    let grain = iso_filter.fbm3d_px(lx, ly, lz, s_grain, 2u64, 1.70f32 * s, px)
+
+    let upward = iso_filter.clamp01(up_z * 0.5f32 + 0.5f32)
+    let is_glass = looks_like_glass(mat, albedo)
+    let is_dark = looks_like_dark_trim(albedo)
+
+    // --- Rust mask (smooth C1 clustered patches on painted/metal solids) ---
+    let rust_mask: f32 = 0.0f32
+    if rust_amt > 0.001f32 && !is_glass && !mat.is_wood() && !mat.is_fabric() && !is_dark {
+        let field = 0.48f32 * macro_n + 0.34f32 * cell_inv + 0.18f32 * streak + 0.05f32 * upward
+        let thresh = 0.76f32 - 0.32f32 * iso_filter.clamp01(rust_amt)
+        let raw = iso_filter.smoothstep(thresh - 0.12f32, thresh + 0.16f32, field)
+        rust_mask = iso_filter.clamp01(raw * iso_filter.clamp01(rust_amt * 1.30f32))
+    }
+
+    // --- Paint wear / chipped primer / edge abrasion ---
+    let wear_mask: f32 = 0.0f32
+    if wear_amt > 0.001f32 && !is_glass {
+        let field = 0.42f32 * scratch + 0.34f32 * grain + 0.24f32 * (1.0f32 - macro_n)
+            + 0.07f32 * iso_filter.smoothstep(0.35f32, 0.95f32, up_z)
+        let thresh = 0.78f32 - 0.30f32 * iso_filter.clamp01(wear_amt)
+        let raw = iso_filter.smoothstep(thresh - 0.14f32, thresh + 0.18f32, field)
+        wear_mask = iso_filter.clamp01(raw * iso_filter.clamp01(wear_amt * 1.25f32))
+    }
+
+    // --- Grime / oil / aging streaks ---
+    let grime_mask: f32 = 0.0f32
+    if grime_amt > 0.001f32 {
+        let lower_bias = 0.11f32 * (1.0f32 - upward)
+        let field = 0.56f32 * streak + 0.44f32 * (1.0f32 - macro_n) + lower_bias
+        let thresh = 0.70f32 - 0.26f32 * iso_filter.clamp01(grime_amt)
+        let raw = iso_filter.smoothstep(thresh - 0.10f32, thresh + 0.16f32, field)
+        let scale_g = if is_glass { 0.28f32 } else { 1.0f32 }
+        grime_mask = iso_filter.clamp01(raw * iso_filter.clamp01(grime_amt * 1.20f32) * scale_g)
+    }
+
+    DamageMasks { wear: wear_mask, rust: rust_mask, grime: grime_mask, grain }
+}
+
+priv fn apply_model_space_albedo(
+    base: iso_filter.Rgb,
+    mat: iso_filter.Material,
+    masks: DamageMasks,
+    metal_amt: f32,
+) -> iso_filter.Rgb {
+    if mat.is_emissive() { return base }
+
+    let c = base
+    let is_metal = looks_like_metal(mat, base)
+    let is_glass = looks_like_glass(mat, base)
+
+    // Subtle coherent 3D material heterogeneity (calm, restrained).
+    let grain_amp: f32 = if is_glass { 0.03f32 }
+        else if mat.is_wood() { 0.12f32 }
+        else if mat.is_fabric() { 0.09f32 }
+        else if is_metal { 0.08f32 }
+        else { 0.07f32 }
+    let g_mod = 1.0f32 + (masks.grain - 0.5f32) * 2.0f32 * grain_amp
+    c = iso_filter.clamp_rgb(iso_filter.scale_rgb(c, g_mod))
+
+    // Grime & soot darkening (shifts toward warm charcoal-umber).
+    if masks.grime > 0.01f32 {
+        let grime_tint = iso_filter.rgb(0.24f32, 0.19f32, 0.18f32)
+        c = iso_filter.lerp_rgb(c, iso_filter.mul_rgb(c, iso_filter.rgb(0.55f32, 0.50f32, 0.48f32)), masks.grime * 0.55f32)
+        c = iso_filter.lerp_rgb(c, grime_tint, masks.grime * 0.22f32)
+    }
+
+    // Paint wear / exposed primer / scratched bare metal.
+    if masks.wear > 0.01f32 {
+        if mat.is_wood() {
+            // Sun-bleached / worn timber edges.
+            let worn_wood = iso_filter.lerp_rgb(c, iso_filter.rgb(0.84f32, 0.72f32, 0.54f32), 0.38f32)
+            c = iso_filter.lerp_rgb(c, worn_wood, masks.wear * 0.65f32)
+        } else if mat.is_fabric() {
+            // Sun-faded canvas / cloth highlights.
+            let faded = iso_filter.lerp_rgb(c, iso_filter.rgb(0.82f32, 0.78f32, 0.66f32), 0.32f32)
+            c = iso_filter.lerp_rgb(c, faded, masks.wear * 0.55f32)
+        } else if is_metal {
+            // Brushed bright steel scratch glints.
+            let steel_hi = iso_filter.rgb(0.76f32, 0.78f32, 0.74f32)
+            c = iso_filter.lerp_rgb(c, steel_hi, masks.wear * (0.35f32 + 0.35f32 * metal_amt))
+        } else {
+            // Chipped paint revealing pale warm primer and cool steel core.
+            let primer = iso_filter.rgb(0.82f32, 0.76f32, 0.61f32)
+            let bare_steel = iso_filter.rgb(0.56f32, 0.59f32, 0.58f32)
+            let undercoat = iso_filter.lerp_rgb(primer, bare_steel, iso_filter.clamp01(metal_amt))
+            c = iso_filter.lerp_rgb(c, undercoat, masks.wear * 0.62f32)
+        }
+    }
+
+    // Clustered rust / iron oxidation.
+    if masks.rust > 0.01f32 {
+        let dark_rust = iso_filter.rgb(0.42f32, 0.19f32, 0.15f32)
+        let mid_rust = iso_filter.rgb(0.70f32, 0.30f32, 0.18f32)
+        let bright_rust = iso_filter.rgb(0.84f32, 0.44f32, 0.22f32)
+        let rust_col = if masks.rust > 0.62f32 {
+            dark_rust
+        } else if masks.rust > 0.32f32 {
+            mid_rust
+        } else {
+            bright_rust
+        }
+        // Emphasize coherent rust clusters clearly against painted hull panels.
+        let strength = iso_filter.clamp01(0.55f32 + 0.45f32 * masks.rust)
+        c = iso_filter.lerp_rgb(c, rust_col, iso_filter.clamp01(strength * masks.rust * 1.18f32))
+    }
+
+    iso_filter.clamp_rgb(c)
+}
+
+// ===========================================================================
+// LAYER 2: VIEW-DEPENDENT SHADING, CREASES, GLASS & PIXEL-ART SILHOUETTE
+// ===========================================================================
+
+priv fn shade_pixel_art(
+    albedo: iso_filter.Rgb,
+    lit: iso_filter.Rgb,
+    orig_albedo: iso_filter.Rgb,
+    shade: f32,
+    ao: f32,
+    view_n: iso_filter.Vec3,
+    edge_boost: f32,
+    steps: u64,
+) -> iso_filter.Rgb {
+    let base_l = std.f32.max(iso_filter.luma(orig_albedo), 0.06f32)
+    let lit_l = iso_filter.luma(lit)
+    // Preserve bright sunlit exposure of the scene while keeping crisp form contrast.
+    let raw_ratio = std.f32.clamp((lit_l / base_l) * 1.14f32, 0.22f32, 1.38f32)
+
+    // Combine rasterized illumination with smooth directional & AO readability.
+    let dir_fill = 0.88f32 + 0.18f32 * view_n.y - 0.06f32 * view_n.x
+    let light_val = 0.78f32 * raw_ratio + 0.22f32 * (dir_fill * (0.55f32 + 0.45f32 * ao))
+    let light_adj = std.f32.clamp(light_val + edge_boost, 0.16f32, 1.44f32)
+
+    // Optional clean tonal stepping so large planes read as cohesive pixel clusters.
+    let tonal = if steps >= 2u64 {
+        let s = steps.to_f32()
+        std.f32.floor(light_adj * s + 0.5f32) / s
+    } else {
+        light_adj
+    }
+
+    // Painterly color temperature shift: warm sunlit highlights, cool plum shadows.
+    let shadow_t = iso_filter.clamp01((0.58f32 - tonal) * 1.55f32)
+    let sun_t = iso_filter.clamp01((tonal - 0.82f32) * 1.65f32) * (0.45f32 + 0.55f32 * shade)
+
+    let shadow_tint = iso_filter.rgb(0.14f32, 0.12f32, 0.19f32)
+    let sun_tint = iso_filter.rgb(1.07f32, 1.01f32, 0.88f32)
+
+    let c = iso_filter.scale_rgb(albedo, tonal)
+    // Lift chroma slightly so weathered pixel art stays vivid and lively.
+    let l = iso_filter.luma(c)
+    c = iso_filter.rgb(
+        l + (c.r - l) * 1.08f32,
+        l + (c.g - l) * 1.06f32,
+        l + (c.b - l) * 1.05f32,
+    )
+    c = iso_filter.lerp_rgb(c, iso_filter.mul_rgb(c, sun_tint), sun_t * 0.58f32)
+    c = iso_filter.lerp_rgb(c, iso_filter.add_rgb(c, iso_filter.rgb(0.08f32, 0.05f32, 0.01f32)), sun_t * 0.22f32)
+    c = iso_filter.lerp_rgb(c, shadow_tint, shadow_t * 0.28f32)
+    iso_filter.clamp_rgb(c)
+}
+
+pub fn apply(frame: iso_filter.Frame, params: iso_filter.Params, mut out: Vec<u8>) {
+    let rust_amt = iso_filter.clamp01(params.get_f32("rust", 0.35f32))
+    let wear_amt = iso_filter.clamp01(params.get_f32("wear", 0.55f32))
+    let grime_amt = iso_filter.clamp01(params.get_f32("grime", 0.35f32))
+    let metal_amt = iso_filter.clamp01(params.get_f32("metal", 0.45f32))
+    let freq_scale = params.get_f32("scale", 1.0f32)
+    let seed = params.get_u64("seed", 42u64).to_u32()
+    let draw_outline = params.get_bool("outline", true)
+    let steps = params.get_u64("steps", 9u64)
+    let mode = params.get_str("mode", "final")
+    let outline_col = params.get_hex("outline_color", iso_filter.rgb_hex(0x211e23u32))
+
+    let w = frame.width
+    let h = frame.height
+    let px = iso_filter.pixel_footprint(frame.scale)
+    let mask_mode = mode != "final"
+
+    for y in 0u64..h {
+        for x in 0u64..w {
+            let idx = y * w + x
+            let alpha = frame.alpha_at(idx)
+
+            // Uncovered pixel: optionally draw crisp 1px external silhouette outline.
+            if alpha < 128u8 {
+                if !mask_mode && draw_outline {
+                    // Preserve ultra-thin sub-pixel strands (like hanging cables) if they
+                    // have partial coverage and no solid 4-neighbor.
+                    let has_solid = frame.has_solid_neighbor4(x, y)
+                    if has_solid {
+                        // Do not outline floor edges onto empty space if the only neighbor is floor.
+                        let touches_subject = false
+                        if y > 0u64 {
+                            let ni = (y - 1u64) * w + x
+                            if frame.is_solid(ni) && !frame.material_at(ni).is_floor() { touches_subject = true }
+                        }
+                        if y + 1u64 < h {
+                            let ni = (y + 1u64) * w + x
+                            if frame.is_solid(ni) && !frame.material_at(ni).is_floor() { touches_subject = true }
+                        }
+                        if x > 0u64 {
+                            let ni = y * w + x - 1u64
+                            if frame.is_solid(ni) && !frame.material_at(ni).is_floor() { touches_subject = true }
+                        }
+                        if x + 1u64 < w {
+                            let ni = y * w + x + 1u64
+                            if frame.is_solid(ni) && !frame.material_at(ni).is_floor() { touches_subject = true }
+                        }
+                        if touches_subject {
+                            iso_filter.put_rgba(mut out, idx, outline_col, 255u8)
+                        }
+                    } else if alpha >= 32u8 {
+                        // Thin 1px strand (e.g. cable/antenna) surviving at partial coverage.
+                        let c = frame.lit_at(idx)
+                        iso_filter.put_rgba(mut out, idx, iso_filter.scale_rgb(c, 0.85f32), 255u8)
+                    }
+                } else if !mask_mode && alpha > 0u8 {
+                    let c = frame.lit_at(idx)
+                    iso_filter.put_rgba(mut out, idx, c, alpha)
+                }
+                continue
+            }
+
+            let mat = frame.material_at(idx)
+            let orig_albedo = frame.albedo_at(idx)
+            let world_n = frame.normal_at(idx)
+            let loc = frame.local_at(idx)
+
+            let masks = model_space_damage(
+                loc,
+                world_n.z,
+                mat,
+                orig_albedo,
+                rust_amt,
+                wear_amt,
+                grime_amt,
+                freq_scale,
+                px,
+                seed,
+            )
+
+            // Diagnostic / verification modes output pure model-space masks.
+            if mask_mode {
+                let col = if mode == "wear" {
+                    iso_filter.rgb(masks.wear, masks.wear, masks.wear)
+                } else if mode == "rust" {
+                    iso_filter.rgb(masks.rust, masks.rust, masks.rust)
+                } else if mode == "grime" {
+                    iso_filter.rgb(masks.grime, masks.grime, masks.grime)
+                } else {
+                    iso_filter.rgb(masks.wear, masks.rust, masks.grime)
+                }
+                iso_filter.put_rgba(mut out, idx, col, 255u8)
+                continue
+            }
+
+            if mat.is_emissive() {
+                iso_filter.put_rgba(mut out, idx, orig_albedo, 255u8)
+                continue
+            }
+
+            let weathered_albedo = apply_model_space_albedo(orig_albedo, mat, masks, metal_amt)
+            let lit = frame.lit_at(idx)
+            let shade = frame.shade_at(idx)
+            let ao = frame.ao_at(idx)
+            let view_n = iso_filter.world_to_view_normal(world_n)
+            let depth = frame.depth_at(idx)
+            let mid = frame.material_id_at(idx)
+            let oid = frame.object_id_at(idx)
+
+            // Screen-space bevel rim and panel crease readability.
+            let upper_break = false
+            let lower_break = false
+            let left_break = false
+            let right_break = false
+            let lower_bg = false
+            let depth_crease = false
+            let fold_hi = false
+
+            if y > 0u64 {
+                let ni = (y - 1u64) * w + x
+                if !frame.is_solid(ni) {
+                    upper_break = true
+                } else {
+                    let nd = frame.depth_at(ni)
+                    if frame.material_id_at(ni) != mid || frame.object_id_at(ni) != oid {
+                        upper_break = true
+                    }
+                    if nd - depth > 0.45f32 { depth_crease = true }
+                }
+            }
+            if y + 1u64 < h {
+                let si = (y + 1u64) * w + x
+                if !frame.is_solid(si) {
+                    lower_break = true
+                    lower_bg = true
+                } else {
+                    let sd = frame.depth_at(si)
+                    if frame.material_id_at(si) != mid || frame.object_id_at(si) != oid {
+                        lower_break = true
+                    }
+                    if sd - depth > 0.45f32 { depth_crease = true }
+                    let sn = frame.normal_at(si)
+                    if world_n.z - sn.z > 0.55f32 { fold_hi = true }
+                }
+            }
+            if x > 0u64 {
+                let wi = y * w + x - 1u64
+                if !frame.is_solid(wi) {
+                    left_break = true
+                } else {
+                    let wd = frame.depth_at(wi)
+                    if frame.material_id_at(wi) != mid || frame.object_id_at(wi) != oid {
+                        left_break = true
+                    }
+                    if wd - depth > 0.45f32 { depth_crease = true }
+                }
+            }
+            if x + 1u64 < w {
+                let ei = y * w + x + 1u64
+                if !frame.is_solid(ei) {
+                    right_break = true
+                } else {
+                    let ed = frame.depth_at(ei)
+                    if frame.material_id_at(ei) != mid || frame.object_id_at(ei) != oid {
+                        right_break = true
+                    }
+                    if ed - depth > 0.45f32 { depth_crease = true }
+                }
+            }
+
+            let rim = upper_break || left_break
+            let edge = lower_break || right_break
+            let edge_boost: f32 = 0.0f32
+
+            if !mat.is_floor() {
+                if fold_hi && !lower_break { edge_boost = edge_boost + 0.11f32 }
+                if rim && !edge && world_n.z > -0.1f32 { edge_boost = edge_boost + 0.08f32 }
+                if lower_break && !upper_break { edge_boost = edge_boost - 0.13f32 }
+                if right_break && !left_break { edge_boost = edge_boost - 0.06f32 }
+                if lower_bg { edge_boost = edge_boost - 0.09f32 }
+                if depth_crease { edge_boost = edge_boost - 0.24f32 }
+                // Highlight chipped metal edges catching light on top rims.
+                if rim && masks.wear > 0.35f32 && world_n.z > 0.2f32 {
+                    edge_boost = edge_boost + 0.14f32
+                }
+            }
+
+            let final_col = shade_pixel_art(
+                weathered_albedo,
+                lit,
+                orig_albedo,
+                shade,
+                ao,
+                view_n,
+                edge_boost,
+                steps,
+            )
+
+            // View-dependent glass reflections (diagonal sky bands + frame shadow).
+            if looks_like_glass(mat, orig_albedo) {
+                let band = (x * 3u64 + y * 2u64 + ((y + 7u64) / 7u64) % 2u64) % 34u64
+                if band < 6u64 {
+                    final_col = iso_filter.lerp_rgb(final_col, iso_filter.rgb(0.76f32, 0.87f32, 0.84f32), 0.36f32)
+                }
+                if band == 1u64 || band == 2u64 {
+                    final_col = iso_filter.lerp_rgb(final_col, iso_filter.rgb(0.95f32, 0.96f32, 0.88f32), 0.30f32)
+                }
+                if upper_break || left_break {
+                    final_col = iso_filter.scale_rgb(final_col, 0.74f32)
+                }
+                if lower_break && !upper_break {
+                    final_col = iso_filter.lerp_rgb(final_col, iso_filter.rgb(0.72f32, 0.83f32, 0.80f32), 0.25f32)
+                }
+                final_col = iso_filter.clamp_rgb(final_col)
+            }
+
+            // Preserve crisp opaque pixel art inside silhouette.
+            iso_filter.put_rgba(mut out, idx, final_col, 255u8)
+        }
+    }
+}

@@ -10,8 +10,18 @@ use rayon::prelude::*;
 /// # Errors
 /// Returns the same diagnostics as [`super::render_maquette`].
 pub fn render_loft(scene: &SceneGraph, options: MaquetteOptions) -> Result<Image, Diagnostic> {
+    render_loft_with_origin(scene, options).map(|(image, _)| image)
+}
+
+/// Render a Loft still together with its pixel origin.
+/// # Errors
+/// Returns the same diagnostics as [`render_loft`].
+pub fn render_loft_with_origin(
+    scene: &SceneGraph,
+    options: MaquetteOptions,
+) -> Result<(Image, [f64; 2]), Diagnostic> {
     let prepared = prepare_with(scene, true)?;
-    render_prepared(scene, &prepared, options, None).map(|(image, _)| image)
+    render_prepared(scene, &prepared, options, None)
 }
 
 /// Transparent base and matching normals. Ink and emissive pixels stay fixed.
@@ -190,7 +200,30 @@ impl View<'_> {
         );
         let mut base = surface.albedo;
         if let Some(texture) = &surface.texture {
-            base = texture.shade(base, world);
+            if texture.space == scene_render::TextureSpace::World
+                && texture.texels_per_block.is_none()
+                && texture.image.is_none()
+            {
+                base = texture.shade(base, world);
+            } else {
+                let (local_point, local_normal) = if texture.space
+                    == scene_render::TextureSpace::Local
+                    && surface.local_frame != super::NO_LOCAL_FRAME
+                {
+                    let (frame, lnorm) = self.scene.local_frames[surface.local_frame as usize];
+                    (Some(frame.to_local(world)), Some(lnorm))
+                } else {
+                    (None, None)
+                };
+                base = scene_render::eval_texture_albedo(
+                    texture,
+                    base,
+                    world,
+                    surface.normal,
+                    local_point,
+                    local_normal,
+                );
+            }
         }
         let alpha = buf.decal_alpha[at];
         if alpha > 0.0 {

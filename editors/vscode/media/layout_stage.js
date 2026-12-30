@@ -6,7 +6,7 @@ function createStage(canvas) {
     const camera = { x: 0, y: 0, s: 16 };
     const screen = p => project(p, camera);
     let width = 0, height = 0, ratio = 1, auto = true, frame = 0;
-    let scene, image, ghost, step = 1, grid = true, selected, hover, box, handle;
+    let scene, image, imageSize, ghost, step = 1, grid = true, selected, hover, box, handle;
     const green = '#66e8c5', blue = '#89bdff', orange = '#f6bc73';
 
     function fit() {
@@ -139,12 +139,13 @@ function createStage(canvas) {
         ctx.setTransform(ratio,0,0,ratio,0,0);
         ctx.clearRect(0,0,width,height);
         if (grid) plane();
-        const pic = ghost || { image, origin:scene.origin };
+        const pic = ghost || { image, origin:scene.origin, displayWidth:imageSize?.w, displayHeight:imageSize?.h, draft:imageSize?.draft };
         const zoom = camera.s / scene.scale;
         if (pic.image) {
-            ctx.imageSmoothingEnabled = zoom < 1;
-            ctx.drawImage(pic.image, camera.x-pic.origin[0]*zoom, camera.y-pic.origin[1]*zoom,
-                pic.image.width*zoom, pic.image.height*zoom);
+            const drawW = (pic.displayWidth || pic.image.width) * zoom;
+            const drawH = (pic.displayHeight || pic.image.height) * zoom;
+            ctx.imageSmoothingEnabled = !pic.draft && zoom < 1;
+            ctx.drawImage(pic.image, camera.x-pic.origin[0]*zoom, camera.y-pic.origin[1]*zoom, drawW, drawH);
         }
         if (grid && box && pic.image) {
             ctx.save(); ctx.globalAlpha = .68; plane(); ctx.restore();
@@ -163,8 +164,15 @@ function createStage(canvas) {
         camera, zoom, fit, pan, center,
         load(data, img) {
             const refit = !scene || (!image && img) || scene.scale !== data.scale;
-            scene = data; image = img; ghost = box = hover = undefined;
+            scene = data; image = img; imageSize = undefined; ghost = box = hover = undefined;
             if (refit) fit();
+            invalidate();
+        },
+        setImage(img, origin, displayWidth, displayHeight, draft) {
+            if (!scene) return;
+            image = img;
+            imageSize = (displayWidth && displayHeight) ? { w: displayWidth, h: displayHeight, draft: Boolean(draft) } : undefined;
+            if (Array.isArray(origin) && origin.length === 2) scene.origin = origin;
             invalidate();
         },
         grid(show,value) { grid=show; step=value; invalidate(); },

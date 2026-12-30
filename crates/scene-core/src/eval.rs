@@ -15,14 +15,40 @@ use scene_syntax::ast::{
 use scene_syntax::{Diagnostic, Span, parse};
 
 use crate::geometry::{
-    Bounds, CompiledModel, CompiledObject, Instance, Part, Primitive, SceneAnimation, SceneGraph,
+    Bounds, CompiledModel, CompiledObject, Instance, Part, PartFrame, Primitive, SceneAnimation,
+    SceneGraph, SourceRef,
 };
 use crate::{
     DEFAULT_FUEL, MAX_ANIMATION_FRAMES, MAX_CANVAS_BLOCKS, MAX_COORD, MAX_INCLUDE_DEPTH,
     MAX_INCLUDED_BYTES, MAX_INSTANCES, MAX_LOOP_BOUND, MAX_OBJECTS, MAX_SCALE, MAX_SHAPES,
 };
 
-const BUILTIN_MATERIALS: [&str; 7] = ["wood", "metal", "light", "glass", "dark", "red", "white"];
+const CORE_BUILTINS: [&str; 7] = ["wood", "metal", "light", "glass", "dark", "red", "white"];
+
+const PRESET_BUILTINS: [&str; 22] = [
+    "rusty_steel",
+    "brushed_steel",
+    "chrome_metal",
+    "cast_iron",
+    "patina_copper",
+    "aged_brass",
+    "wood_oak",
+    "wood_pine",
+    "wood_walnut",
+    "painted_wood",
+    "worn_leather",
+    "fabric_linen",
+    "fabric_canvas",
+    "fabric_olive",
+    "fabric_navy",
+    "raw_concrete",
+    "red_brick",
+    "cut_stone",
+    "warm_plaster",
+    "glazed_ceramic",
+    "matte_rubber",
+    "plant_foliage",
+];
 
 /// Compile a `.model` program.
 ///
@@ -72,6 +98,9 @@ pub struct SceneLayout {
     /// In execution order, parallel to `scene.instances`. Only top-level
     /// unanchored placements with literal coordinates and angles have a span.
     pub spans: Vec<Option<Span>>,
+    /// Exact `place` statement span for every instance in execution order
+    /// (including placements inside loops and branches), used by inspect tools.
+    pub placement_spans: Vec<Span>,
 }
 
 /// Compile the same initial frame as [`compile_scene`], retaining editor metadata.
@@ -92,6 +121,7 @@ pub fn compile_layout(
         scene,
         objects: evaluator.objects,
         spans,
+        placement_spans: evaluator.placement_spans,
     })
 }
 
@@ -270,6 +300,8 @@ struct Evaluator {
     declared_animations: BTreeSet<String>,
     /// Placed objects whose decal animations were already checked.
     validated_decals: BTreeSet<String>,
+    /// Exact `place` statement span for each emitted instance.
+    placement_spans: Vec<Span>,
 }
 
 impl Evaluator {
@@ -291,6 +323,14 @@ impl Evaluator {
             frame: None,
             declared_animations: BTreeSet::new(),
             validated_decals: BTreeSet::new(),
+            placement_spans: Vec::new(),
+        }
+    }
+
+    fn source_ref(&self, span: Span) -> SourceRef {
+        SourceRef {
+            file: self.include_stack.last().cloned(),
+            span,
         }
     }
 
@@ -718,7 +758,9 @@ impl Evaluator {
             name: object.name.clone(),
             width,
             depth,
+            origin_shift: shift,
             parts,
+            source: Some(self.source_ref(span)),
         })
     }
 
@@ -939,8 +981,11 @@ impl Evaluator {
                     .parts
                     .iter()
                     .map(|part| {
-                        part.rotated(rotation, used.width, used.depth)
-                            .translated(at)
+                        let mut placed = part
+                            .rotated(rotation, used.width, used.depth)
+                            .translated(at);
+                        placed.from_use = true;
+                        placed
                     })
                     .collect();
                 if self.shapes.saturating_add(copies.len()) > MAX_SHAPES {
@@ -1152,6 +1197,7 @@ impl Evaluator {
                     instance.at = [at[0] - corner[0], at[1] - corner[1], at[2]];
                 }
                 instances.push(instance);
+                self.placement_spans.push(statement.span);
             }
             StatementKind::Shape(_)
             | StatementKind::Decal(_)
@@ -1250,6 +1296,9 @@ impl Evaluator {
             primitive,
             material,
             group: None,
+            source: Some(self.source_ref(span)),
+            frame: PartFrame::IDENTITY,
+            from_use: false,
         })
     }
 
@@ -1328,6 +1377,9 @@ impl Evaluator {
             },
             material: None,
             group: None,
+            source: Some(self.source_ref(span)),
+            frame: PartFrame::IDENTITY,
+            from_use: false,
         })
     }
 
@@ -1602,7 +1654,7 @@ impl Evaluator {
     }
 
     fn material_known(&self, name: &str) -> bool {
-        is_builtin(name) || self.materials.contains_key(name)
+        is_builtin(name) || PRESET_BUILTINS.contains(&name) || self.materials.contains_key(name)
     }
 
     fn load_include(
@@ -1781,7 +1833,7 @@ fn is_constant(expr: &Expr) -> bool {
 }
 
 fn is_builtin(name: &str) -> bool {
-    BUILTIN_MATERIALS.contains(&name)
+    CORE_BUILTINS.contains(&name)
 }
 
 fn set_once<T>(slot: &mut Option<T>, value: T, span: Span, what: &str) -> Result<(), Diagnostic> {

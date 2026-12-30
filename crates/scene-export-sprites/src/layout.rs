@@ -3,10 +3,11 @@
 use std::path::{Path, PathBuf};
 
 use scene_backend_iso::{
-    MaquetteOptions, Sprite, Style, render_lit_sprite, render_object_sprite_with_light,
+    MaquetteOptions, Sprite, Style, render_filtered_sprite, render_lit_sprite,
+    render_object_sprite_with_light,
 };
 use scene_core::CompiledObject;
-use scene_render::{Image, composite_over, write_png};
+use scene_render::{GbufferFilter, Image, composite_over, write_png};
 use scene_syntax::Diagnostic;
 
 use crate::atlas::atlas_json;
@@ -31,9 +32,17 @@ impl Job<'_> {
         &self,
         options: &SheetOptions,
         materials: &std::collections::BTreeMap<String, PathBuf>,
+        filter: Option<&dyn GbufferFilter>,
     ) -> Result<Cell, Diagnostic> {
         let object = &self.entry.object;
-        let sprite = render_cell(object, self.rotation, self.angle, options, materials)?;
+        let sprite = render_cell(
+            object,
+            self.rotation,
+            self.angle,
+            options,
+            materials,
+            filter,
+        )?;
         // A static view sits on its footprint pivot; a frame turns around the
         // object's local origin.
         let reference = match self.animation {
@@ -196,7 +205,31 @@ pub(crate) fn render_cell(
     angle: f64,
     options: &SheetOptions,
     materials: &std::collections::BTreeMap<String, PathBuf>,
+    filter: Option<&dyn GbufferFilter>,
 ) -> Result<Sprite, Diagnostic> {
+    if let Some(filter) = filter {
+        if options.projection.ortho().is_some() {
+            return Err(error(
+                "E0606",
+                "G-buffer filters support the iso projection only",
+            ));
+        }
+        return render_filtered_sprite(
+            object,
+            rotation,
+            angle,
+            options.scale,
+            materials,
+            options.shadow,
+            options.light,
+            options.shadow_style,
+            options.style,
+            MaquetteOptions {
+                supersample: options.supersample,
+            },
+            filter,
+        );
+    }
     match options.projection.ortho() {
         None => match options.style {
             Style::Pixel => render_object_sprite_with_light(

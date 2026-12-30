@@ -89,13 +89,11 @@ attached to the geometry. Style: `pixel-art --palette 64`. Filter:
 
 ![Base render and weathered patina render of the generator side by side, with 2x details of the fuel tank and frame](examples/workshop/generator-finish.webp)
 
-> **Needs a build from source.** Blood filters (`--filter`, `filters/patina.blood`,
-> `filters/console.blood`, `iso-scene guide`, `iso-scene capabilities`) and the
-> Console panel are in the current source tree and are not part of the published
-> 0.14.0 release; a local VSIX built from this tree may still report 0.14.0.
-> Build the CLI with `cargo build --release` or `cargo install --path crates/scene-cli`,
-> with a Blood compiler in `PATH` or `ISO_SCENE_BLOOD` for filter renders. The
-> base render, this README and the first scene work without Blood.
+> **Blood is optional.** The base render and [first scene](#a-first-scene)
+> work with the [CLI alone](#install). For the weathered finish, put `blood`
+> on your `PATH` or set `ISO_SCENE_BLOOD` to the compiler executable.
+> Run `iso-scene capabilities --json` and check that
+> `extensions.blood_filters.available` is `true`.
 
 ```bash
 iso-scene render examples/workshop/generator-close.scene --style pixel-art --palette 64 \
@@ -173,7 +171,7 @@ matching sprite textures for a [game shader](docs/backends.md#sprite-relighting)
 ```bash
 git clone https://github.com/Foxkovsky/iso-scene
 cd iso-scene
-cargo install --path crates/scene-cli     # installs the `iso-scene` binary
+cargo install --locked --path crates/scene-cli
 ```
 
 Requires Rust 1.85 or newer. No Python, Node or GPU is needed for the CLI.

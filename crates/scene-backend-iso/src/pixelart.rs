@@ -44,9 +44,21 @@ pub fn render_pixel_art(
     options: MaquetteOptions,
     palette: PixelPalette,
 ) -> Result<Image, Diagnostic> {
-    let (mut image, normals) = maquette_layers(scene, options)?;
+    render_pixel_art_with_origin(scene, options, palette).map(|(image, _)| image)
+}
+
+/// Render lit pixel art together with its pixel origin.
+/// # Errors
+/// Returns the same diagnostics as [`render_pixel_art`].
+pub fn render_pixel_art_with_origin(
+    scene: &SceneGraph,
+    options: MaquetteOptions,
+    palette: PixelPalette,
+) -> Result<(Image, [f64; 2]), Diagnostic> {
+    let (mut image, normals, origin) =
+        super::maquette::maquette_layers_with_origin(scene, options)?;
     paint(&mut image, &normals, palette, scene.background);
-    Ok(image)
+    Ok((image, origin))
 }
 
 /// Transparent palette base and aligned normals for interactive lighting.

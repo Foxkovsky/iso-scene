@@ -11,6 +11,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use scene_export_sprites::{Pivot, Projection, SheetObject, SheetOptions};
+use scene_filter_blood::{BloodFilterChain, FilterLimits, FilterSpec, TrustMode};
 
 use scene_syntax::Diagnostic;
 use scene_syntax::ast::{Program, RenderKind};
@@ -26,27 +27,100 @@ const PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const MAX_INLINE_PIXELS: u64 = 4_000_000;
 
 const INSTRUCTIONS: &str = "iso-scene compiles .scene/.model files to pixel art. \
-Work in a loop: edit the scene, call `check`, call `render` and look at the image, \
-then fix one thing. Use `help` for one section of the spec instead of guessing syntax, \
-and `limits` for the limits.";
+Work in a fast loop: call `guide` (or `materials`) to fetch only the syntax/presets you need, \
+edit the file, validate with `preview` (`mode: \"check\"`) or `check`, inspect fast with \
+`preview` (`mode: \"draft\"` -> returns `snapshot_id`) and `inspect` (pass `snapshot_id`/`label` \
+for the exact preview frame, or `x, y` for a compact <=2 KiB pixel pick with source lines), \
+use `zoom` (`object` or `object_id` on the same snapshot)/`multiview`/`compare` on demand, \
+then finish with `preview` (`mode: \"final\"`).";
 
-/// Serve MCP requests from `input` until the stream ends.
+/// Configuration options for an MCP stdio session.
+#[derive(Clone, Copy, Debug)]
+pub struct McpOptions {
+    /// Whether Blood custom filters may execute in this session.
+    pub trust: TrustMode,
+    /// Byte budget for cached preview snapshots and lazy pick maps in this session.
+    pub max_session_bytes: usize,
+}
+
+impl Default for McpOptions {
+    fn default() -> Self {
+        Self {
+            trust: TrustMode::Untrusted,
+            max_session_bytes: crate::mcp_tools::DEFAULT_MAX_SESSION_BYTES,
+        }
+    }
+}
+
+/// Serve MCP requests from `input` until the stream ends (untrusted mode:
+/// Blood filters are disabled).
 ///
 /// # Errors
 ///
 /// Returns I/O errors of the streams.
 pub fn run(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
     let root = std::env::current_dir()?;
-    serve(&mut input, &mut output, &root)
+    serve_with_trust(&mut input, &mut output, &root, TrustMode::Untrusted)
 }
 
-/// [`run`] with an explicit project root.
+/// [`run`] with an explicit filter [`TrustMode`].
+///
+/// # Errors
+///
+/// Returns I/O errors of the streams.
+pub fn run_with_trust(
+    mut input: impl BufRead,
+    mut output: impl Write,
+    trust: TrustMode,
+) -> io::Result<()> {
+    let root = std::env::current_dir()?;
+    serve_with_trust(&mut input, &mut output, &root, trust)
+}
+
+/// [`run`] with an explicit project root (untrusted mode).
 ///
 /// # Errors
 ///
 /// Returns I/O errors of the streams.
 pub fn serve(input: &mut impl BufRead, output: &mut impl Write, root: &Path) -> io::Result<()> {
+    serve_with_trust(input, output, root, TrustMode::Untrusted)
+}
+
+/// [`serve`] with an explicit filter [`TrustMode`].
+///
+/// # Errors
+///
+/// Returns I/O errors of the streams.
+pub fn serve_with_trust(
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+    root: &Path,
+    trust: TrustMode,
+) -> io::Result<()> {
+    serve_with_options(
+        input,
+        output,
+        root,
+        McpOptions {
+            trust,
+            ..McpOptions::default()
+        },
+    )
+}
+
+/// [`serve`] with explicit [`McpOptions`] (filter trust mode and session memory budget).
+///
+/// # Errors
+///
+/// Returns I/O errors of the streams.
+pub fn serve_with_options(
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+    root: &Path,
+    options: McpOptions,
+) -> io::Result<()> {
     let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let mut session = crate::mcp_tools::McpSession::with_max_bytes(options.max_session_bytes);
     loop {
         let message = match rpc::read(input, Framing::Lines)? {
             Incoming::End => return Ok(()),
@@ -83,7 +157,13 @@ pub fn serve(input: &mut impl BufRead, output: &mut impl Write, root: &Path) -> 
             "tools/list" => rpc::response(id, &json!({"tools": tools()})),
             "tools/call" => {
                 let name = params["name"].as_str().unwrap_or_default();
-                match call(name, &params["arguments"], &root) {
+                match call(
+                    name,
+                    &params["arguments"],
+                    &root,
+                    options.trust,
+                    &mut session,
+                ) {
                     Some(result) => rpc::response(id, &result),
                     None => rpc::error(id, rpc::INVALID_PARAMS, format!("unknown tool `{name}`")),
                 }
@@ -98,6 +178,7 @@ pub fn serve(input: &mut impl BufRead, output: &mut impl Write, root: &Path) -> 
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn tools() -> Value {
     let path = json!({"type": "string", "description": "a .scene or .model file, relative to the project root"});
     json!([
@@ -116,6 +197,8 @@ fn tools() -> Value {
                     "view": {"type": "string", "enum": ["iso", "top", "front", "side"]},
                     "rotate": {"type": "integer", "enum": [0, 90, 180, 270], "description": "turn the whole scene before rendering"},
                     "rotations": {"type": "array", "items": {"type": "integer", "enum": [0, 90, 180, 270]}, "description": "several sides in one call: one PNG per angle into `out` (a directory), each returned inline"},
+                    "style": {"type": "string", "enum": ["pixel", "pixel-art", "loft", "maquette"], "description": "raster style"},
+                    "filters": {"type": "array", "items": {"type": "object", "properties": {"path": {"type": "string"}, "params": {"type": "object"}}}, "description": "Blood filters (requires trusted MCP mode: `iso-scene mcp --trust-filters`)"},
                     "out": {"type": "string", "description": "PNG path; default out/<stem>.png"}
                 },
                 "required": ["path"]
@@ -155,7 +238,8 @@ fn tools() -> Value {
                     "atlas": {"type": "boolean", "description": "also write a Phaser/PixiJS atlas"},
                     "shadow": {"type": "boolean", "description": "bake the contact shadow; default true"},
                     "out": {"type": "string", "description": "output directory; default out/sprites/<stem>"},
-                    "name": {"type": "string", "description": "sheet name; default the source stem"}
+                    "name": {"type": "string", "description": "sheet name; default the source stem"},
+                    "filters": {"type": "array", "items": {"type": "object", "properties": {"path": {"type": "string"}, "params": {"type": "object"}}}, "description": "Blood filters (requires trusted MCP mode: `iso-scene mcp --trust-filters`)"}
                 },
                 "required": ["path"]
             }
@@ -186,17 +270,155 @@ fn tools() -> Value {
             "name": "limits",
             "description": "Every limit of the language and the exporters, with its error code.",
             "inputSchema": {"type": "object", "properties": {}}
+        },
+        {
+            "name": "preview",
+            "description": "Fast iterative preview with three modes: `check` (validate only, no image), `draft` (fast 1-PNG preview, default), `final` (full lighting, supersampling & optional Blood filters). Returns a stable immutable `snapshot_id` (`snap-1`, ...) for `inspect`, `zoom` and `compare`; optional `label` binds a user alias separate from file paths. Pass `include_image: false` for text metadata only.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": path,
+                    "mode": {"type": "string", "enum": ["check", "draft", "final"], "description": "validation/render speed tier; default draft"},
+                    "style": {"type": "string", "enum": ["pixel", "pixel-art", "loft", "maquette"]},
+                    "rotate": {"type": "integer", "enum": [0, 90, 180, 270]},
+                    "filters": {"type": "array", "items": {"type": "object", "properties": {"path": {"type": "string"}, "params": {"type": "object"}}}, "description": "Blood filters (mode=final, requires trusted MCP mode)"},
+                    "label": {"type": "string", "description": "optional user label bound to this snapshot (separate from file paths; cannot start with `snap-` or equal `last`)"},
+                    "include_image": {"type": "boolean", "description": "include inline PNG image content; default true (set false for text-only JSON)"},
+                    "out": {"type": "string", "description": "optional PNG path to also write on disk"}
+                },
+                "required": ["path"]
+            }
+        },
+        {
+            "name": "inspect",
+            "description": "Structured scene inspection (no image) aligned to the exact render coordinate system (margins, glow halo, scale, supersampling). Supply one of `snapshot_id`, `label` (immutable saved preview) or `path` (fresh file on disk). Default scene view uses `detail: \"summary\"` (bounds, screen_bbox, visibility, `part_count`, placement/definition source links without primitive lists); pass `detail: \"full\"` or `include_parts: true` for the legacy full per-object `visible_parts` structure. Pass `x` and `y` for a compact pixel pick (<= 2 KiB: instance, `object_id`, material, placement/definition/part source lines; add `detail: \"full\"` to also include full scene objects).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "snapshot_id": {"type": "string", "description": "immutable snapshot ID returned by `preview` (e.g. `snap-1`)"},
+                    "label": {"type": "string", "description": "saved preview user label (or `last`)"},
+                    "path": path,
+                    "mode": {"type": "string", "enum": ["draft", "final"], "description": "for `path`: render tier whose coordinate grid to match; default draft"},
+                    "style": {"type": "string", "enum": ["pixel", "pixel-art", "loft", "maquette"], "description": "for `path`: raster style whose coordinate grid to match"},
+                    "rotate": {"type": "integer", "enum": [0, 90, 180, 270], "description": "for `path`: scene rotation in degrees"},
+                    "object": {"type": "string", "description": "optional object name filter"},
+                    "object_id": {"type": "integer", "minimum": 1, "description": "optional stable instance `object_id` filter"},
+                    "detail": {"type": "string", "enum": ["summary", "full"], "description": "`summary` (default: concise scene overview without `visible_parts`, or hit-only pixel pick) or `full` (legacy full structure including per-object `visible_parts`)"},
+                    "include_parts": {"type": "boolean", "description": "include per-object `visible_parts` list (true by default when `detail: \"full\"`)"},
+                    "x": {"type": "integer", "minimum": 0, "description": "optional pixel X coordinate to pick"},
+                    "y": {"type": "integer", "minimum": 0, "description": "optional pixel Y coordinate to pick"}
+                }
+            }
+        },
+        {
+            "name": "multiview",
+            "description": "Render multiple angles (default [0, 90, 180, 270]) packed onto a single compact PNG contact sheet with cell rects. Pass `include_image: false` for text metadata only.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": path,
+                    "mode": {"type": "string", "enum": ["draft", "final"]},
+                    "style": {"type": "string", "enum": ["pixel", "pixel-art", "loft", "maquette"]},
+                    "angles": {"type": "array", "items": {"type": "integer", "enum": [0, 90, 180, 270]}, "description": "1..=8 angles; default [0, 90, 180, 270]"},
+                    "filters": {"type": "array", "items": {"type": "object", "properties": {"path": {"type": "string"}, "params": {"type": "object"}}}},
+                    "include_image": {"type": "boolean", "description": "include inline PNG image content; default true"},
+                    "out": {"type": "string", "description": "optional PNG path"}
+                },
+                "required": ["path"]
+            }
+        },
+        {
+            "name": "zoom",
+            "description": "Nearest-neighbor pixel-art magnification (1x..8x, zero smoothing) aligned to the exact source PNG. Target one of `snapshot_id`, `label` (immutable saved preview, or `last`), or `path` (fresh render). Crop by `object` (unique name), `object_id` (required for duplicate names like multiple `sprout`s), explicit `(x, y, width, height)`, or `region`. Missing or fully occluded objects return distinct errors instead of cropping the center. Pass `include_image: false` for text metadata only.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "snapshot_id": {"type": "string", "description": "immutable snapshot ID returned by `preview` (e.g. `snap-1`)"},
+                    "label": {"type": "string", "description": "cached preview user label (or `last`)"},
+                    "path": path,
+                    "mode": {"type": "string", "enum": ["draft", "final"]},
+                    "style": {"type": "string", "enum": ["pixel", "pixel-art", "loft", "maquette"]},
+                    "rotate": {"type": "integer", "enum": [0, 90, 180, 270]},
+                    "object": {"type": "string", "description": "auto-crop tightly around this uniquely named placed object"},
+                    "object_id": {"type": "integer", "minimum": 1, "description": "auto-crop tightly around this exact instance ID (use when multiple instances share a name)"},
+                    "region": {"type": "string", "enum": ["center", "top-left", "top-right", "bottom-left", "bottom-right"]},
+                    "x": {"type": "integer", "minimum": 0},
+                    "y": {"type": "integer", "minimum": 0},
+                    "width": {"type": "integer", "minimum": 1},
+                    "height": {"type": "integer", "minimum": 1},
+                    "scale": {"type": "integer", "minimum": 1, "maximum": 8, "description": "integer nearest-neighbor zoom factor; default 4"},
+                    "filters": {"type": "array", "items": {"type": "object", "properties": {"path": {"type": "string"}, "params": {"type": "object"}}}},
+                    "include_image": {"type": "boolean", "description": "include inline PNG image content; default true"}
+                }
+            }
+        },
+        {
+            "name": "compare",
+            "description": "Side-by-side visual before/after comparison PNG (with optional pixel-diff highlight panel) plus quantitative change metrics (`changed_pixels`, `changed_ratio`, `mean_abs_diff`, `changed_bbox`). Prefer explicit selectors (`before_snapshot`/`before_label`/`before_path` and `after_snapshot`/`after_label`/`after_path`); legacy shorthand `before`/`after` also works when unambiguous and reports label-vs-file collisions. File paths always render current disk state; saved snapshots stay immutable. Pass `include_image: false` for metrics JSON only.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "before_snapshot": {"type": "string", "description": "immutable snapshot ID for the `before` side"},
+                    "before_label": {"type": "string", "description": "saved preview user label (or `last`) for the `before` side"},
+                    "before_path": {"type": "string", "description": "current .scene/.model file on disk for the `before` side"},
+                    "after_snapshot": {"type": "string", "description": "immutable snapshot ID for the `after` side"},
+                    "after_label": {"type": "string", "description": "saved preview user label (or `last`) for the `after` side"},
+                    "after_path": {"type": "string", "description": "current .scene/.model file on disk for the `after` side"},
+                    "before": {"type": "string", "description": "shorthand: unambiguous snapshot ID, user label, or file path"},
+                    "after": {"type": "string", "description": "shorthand: unambiguous snapshot ID, user label, or file path"},
+                    "mode": {"type": "string", "enum": ["draft", "final"]},
+                    "style": {"type": "string", "enum": ["pixel", "pixel-art", "loft", "maquette"]},
+                    "rotate": {"type": "integer", "enum": [0, 90, 180, 270]},
+                    "before_filters": {"type": "array", "items": {"type": "object", "properties": {"path": {"type": "string"}, "params": {"type": "object"}}}},
+                    "after_filters": {"type": "array", "items": {"type": "object", "properties": {"path": {"type": "string"}, "params": {"type": "object"}}}},
+                    "highlight_diff": {"type": "boolean", "description": "append a 3rd diff-highlight panel; default true"},
+                    "include_image": {"type": "boolean", "description": "include inline PNG image content; default true"},
+                    "out": {"type": "string", "description": "optional PNG path"}
+                }
+            }
+        },
+        {
+            "name": "guide",
+            "description": "Compact context-saving documentation cards (like `blood guide`) with runnable examples and common error fixes.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "topic": {"type": "string", "enum": ["overview", "list", "geometry", "materials", "filters", "animation", "examples", "workflow"]}
+                }
+            }
+        },
+        {
+            "name": "capabilities",
+            "description": "Machine-readable JSON manifest of supported projections, styles, modes, Blood filter status, bundled filters, built-in material presets and future MapSynth/3D seams.",
+            "inputSchema": {"type": "object", "properties": {}}
+        },
+        {
+            "name": "materials",
+            "description": "Search built-in core materials, semantic presets (e.g. `rusty_steel`, `wood_oak`, `worn_leather`) and project `.toml` materials.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "substring match on name, category or description"},
+                    "category": {"type": "string", "description": "filter by category: core, preset, metal, wood, fabric, architecture, industrial, nature, project"}
+                }
+            }
         }
     ])
 }
 
 /// The result of tool `name`, or `None` for an unknown tool.
-fn call(name: &str, arguments: &Value, root: &Path) -> Option<Value> {
+fn call(
+    name: &str,
+    arguments: &Value,
+    root: &Path,
+    trust: TrustMode,
+    session: &mut crate::mcp_tools::McpSession,
+) -> Option<Value> {
     let result = match name {
         "check" => check(arguments, root),
-        "render" => render(arguments, root),
+        "render" => render(arguments, root, trust),
         "export" => export(arguments, root),
-        "sprites" => sprites(arguments, root),
+        "sprites" => sprites(arguments, root, trust),
         "import" => import_map(arguments, root),
         "help" => match arguments["topic"].as_str() {
             None => Ok(text(help::index())),
@@ -209,6 +431,30 @@ fn call(name: &str, arguments: &Value, root: &Path) -> Option<Value> {
             },
         },
         "limits" => Ok(text(crate::limits::text())),
+        "preview" => crate::mcp_tools::preview(arguments, root, trust, session),
+        "inspect" => crate::mcp_tools::inspect(arguments, root, session),
+        "multiview" => crate::mcp_tools::multiview(arguments, root, trust, session),
+        "zoom" => crate::mcp_tools::zoom(arguments, root, trust, session),
+        "compare" => crate::mcp_tools::compare(arguments, root, trust, session),
+        "guide" => {
+            crate::guide::render(arguments["topic"].as_str().unwrap_or("overview")).map(text)
+        }
+        "capabilities" => {
+            let data = crate::capabilities::report(trust);
+            Ok(text(
+                serde_json::to_string_pretty(&data).unwrap_or_else(|_| data.to_string()),
+            ))
+        }
+        "materials" => {
+            let data = crate::capabilities::search_materials(
+                Some(root),
+                arguments["query"].as_str(),
+                arguments["category"].as_str(),
+            );
+            Ok(text(
+                serde_json::to_string_pretty(&data).unwrap_or_else(|_| data.to_string()),
+            ))
+        }
         _ => return None,
     };
     Some(result.unwrap_or_else(
@@ -221,7 +467,7 @@ fn text(body: String) -> Value {
 }
 
 /// A path argument resolved inside the project root.
-fn inside(root: &Path, argument: Option<&str>, what: &str) -> Result<PathBuf, String> {
+pub(crate) fn inside(root: &Path, argument: Option<&str>, what: &str) -> Result<PathBuf, String> {
     let argument = argument.ok_or_else(|| format!("`{what}` is required"))?;
     let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let path = Path::new(argument);
@@ -266,31 +512,36 @@ fn inside(root: &Path, argument: Option<&str>, what: &str) -> Result<PathBuf, St
 }
 
 /// A loaded source file.
-struct Source {
-    path: PathBuf,
-    shown: String,
-    text: String,
+pub(crate) struct Source {
+    pub(crate) path: PathBuf,
+    pub(crate) shown: String,
+    pub(crate) text: String,
 }
 
 impl Source {
-    fn load(root: &Path, arguments: &Value) -> Result<Self, String> {
-        let path = inside(root, arguments["path"].as_str(), "path")?;
+    pub(crate) fn load(root: &Path, arguments: &Value) -> Result<Self, String> {
+        Self::load_path(root, arguments["path"].as_str(), "path")
+    }
+
+    pub(crate) fn load_path(root: &Path, raw: Option<&str>, what: &str) -> Result<Self, String> {
+        let path = inside(root, raw, what)?;
         let text = fs::read_to_string(&path)
             .map_err(|error| format!("cannot read `{}`: {error}", path.display()))?;
-        let shown = path
-            .strip_prefix(root)
-            .unwrap_or(&path)
-            .display()
-            .to_string();
+        let rel = path.strip_prefix(root).unwrap_or(&path);
+        let cleaned: PathBuf = rel
+            .components()
+            .filter(|c| !matches!(c, Component::CurDir))
+            .collect();
+        let shown = cleaned.display().to_string();
         Ok(Self { path, shown, text })
     }
 
-    fn directory(&self) -> &Path {
+    pub(crate) fn directory(&self) -> &Path {
         self.path.parent().unwrap_or_else(|| Path::new("."))
     }
 
     /// `file:line:column: error[CODE]: message`, as the CLI prints it.
-    fn report(&self, diagnostic: &Diagnostic) -> String {
+    pub(crate) fn report(&self, diagnostic: &Diagnostic) -> String {
         let offset = (diagnostic.span.start as usize).min(self.text.len());
         let before = self.text.get(..offset).unwrap_or(&self.text);
         let line = before.matches('\n').count() + 1;
@@ -310,7 +561,7 @@ impl Source {
     }
 
     /// The scene, or a model laid out as a preview scene.
-    fn scene(&self, root: &Path) -> Result<scene_core::SceneGraph, String> {
+    pub(crate) fn scene(&self, root: &Path) -> Result<scene_core::SceneGraph, String> {
         let program = self.program()?;
         match crate::analysis::FileKind::of(&self.path) {
             crate::analysis::FileKind::Scene => {
@@ -376,12 +627,51 @@ fn check(arguments: &Value, root: &Path) -> Result<Value, String> {
     )))
 }
 
+fn parse_mcp_filters(
+    arguments: &Value,
+    root: &Path,
+    trust: TrustMode,
+) -> Result<Option<BloodFilterChain>, String> {
+    let Some(list) = arguments.get("filters").and_then(Value::as_array) else {
+        return Ok(None);
+    };
+    if list.is_empty() {
+        return Ok(None);
+    }
+    if trust != TrustMode::Trusted {
+        return Err(
+            "Blood filters are disabled in untrusted MCP mode; restart with `iso-scene mcp --trust-filters`"
+                .to_owned(),
+        );
+    }
+    let mut specs = Vec::with_capacity(list.len());
+    for entry in list {
+        let path = inside(root, entry["path"].as_str(), "filters[].path")?;
+        let mut params = Vec::new();
+        if let Some(map) = entry.get("params").and_then(Value::as_object) {
+            for (k, v) in map {
+                let s = match v {
+                    Value::String(s) => s.clone(),
+                    Value::Number(n) => n.to_string(),
+                    Value::Bool(b) => b.to_string(),
+                    _ => return Err(format!("filter parameter `{k}` must be scalar")),
+                };
+                params.push((k.clone(), s));
+            }
+        }
+        specs.push(FilterSpec { path, params });
+    }
+    BloodFilterChain::compile(&specs, trust, &FilterLimits::default()).map(Some)
+}
+
 #[allow(clippy::too_many_lines)]
 fn render_rotations(
     source: &Source,
     scene: &scene_core::SceneGraph,
     arguments: &Value,
     root: &Path,
+    style: scene_backend_iso::Style,
+    filter: Option<&BloodFilterChain>,
 ) -> Result<Value, String> {
     if arguments["rotate"].as_u64().is_some() {
         return Err("use `rotate` for one angle or `rotations` for several, not both".to_owned());
@@ -424,9 +714,42 @@ fn render_rotations(
     for degrees in angles {
         let mut turned = scene.clone();
         turned.rotate_z(degrees);
-        let image = match turned.render {
-            RenderKind::Iso => scene_backend_iso::render(&turned),
-            _ => scene_backend_ortho::render(&turned),
+        let image = if let Some(chain) = filter {
+            scene_backend_iso::render_filtered(
+                &turned,
+                style,
+                scene_backend_iso::MaquetteOptions {
+                    supersample: style.supersample(),
+                },
+                chain,
+            )
+            .map(|(img, _)| img)
+        } else {
+            match turned.render {
+                RenderKind::Iso => match style {
+                    scene_backend_iso::Style::Pixel => scene_backend_iso::render(&turned),
+                    scene_backend_iso::Style::Maquette => scene_backend_iso::render_maquette(
+                        &turned,
+                        scene_backend_iso::MaquetteOptions {
+                            supersample: style.supersample(),
+                        },
+                    ),
+                    scene_backend_iso::Style::PixelArt(p) => scene_backend_iso::render_pixel_art(
+                        &turned,
+                        scene_backend_iso::MaquetteOptions {
+                            supersample: style.supersample(),
+                        },
+                        p,
+                    ),
+                    scene_backend_iso::Style::Loft => scene_backend_iso::render_loft(
+                        &turned,
+                        scene_backend_iso::MaquetteOptions {
+                            supersample: style.supersample(),
+                        },
+                    ),
+                },
+                _ => scene_backend_ortho::render(&turned),
+            }
         }
         .map_err(|error| source.report(&error))?;
         let out = directory.join(format!("{stem}-{degrees}.png"));
@@ -452,9 +775,16 @@ fn render_rotations(
     Ok(json!({"content": content}))
 }
 
-fn render(arguments: &Value, root: &Path) -> Result<Value, String> {
+fn render(arguments: &Value, root: &Path, trust: TrustMode) -> Result<Value, String> {
     let source = Source::load(root, arguments)?;
     let mut scene = source.scene(root)?;
+    let style = match arguments["style"].as_str() {
+        Some(name) => scene_backend_iso::Style::parse(name).ok_or_else(|| {
+            format!("unknown style `{name}`; use pixel, pixel-art, loft or maquette")
+        })?,
+        None => scene_backend_iso::Style::Pixel,
+    };
+    let filter = parse_mcp_filters(arguments, root, trust)?;
     if let Some(view) = arguments["view"].as_str() {
         scene.render = match view {
             "iso" => RenderKind::Iso,
@@ -468,8 +798,13 @@ fn render(arguments: &Value, root: &Path) -> Result<Value, String> {
             }
         };
     }
+    if (filter.is_some() || style != scene_backend_iso::Style::Pixel)
+        && scene.render != RenderKind::Iso
+    {
+        return Err("Blood filters and lit styles require `render iso`".to_owned());
+    }
     if arguments["rotations"].is_array() {
-        return render_rotations(&source, &scene, arguments, root);
+        return render_rotations(&source, &scene, arguments, root, style, filter.as_ref());
     }
     if let Some(rotate) = arguments["rotate"].as_u64() {
         let degrees = u16::try_from(rotate)
@@ -482,9 +817,42 @@ fn render(arguments: &Value, root: &Path) -> Result<Value, String> {
         Some(out) => inside(root, Some(out), "out")?,
         None => source.default_output(root, "png"),
     };
-    let image = match scene.render {
-        RenderKind::Iso => scene_backend_iso::render(&scene),
-        _ => scene_backend_ortho::render(&scene),
+    let image = if let Some(chain) = &filter {
+        scene_backend_iso::render_filtered(
+            &scene,
+            style,
+            scene_backend_iso::MaquetteOptions {
+                supersample: style.supersample(),
+            },
+            chain,
+        )
+        .map(|(img, _)| img)
+    } else {
+        match scene.render {
+            RenderKind::Iso => match style {
+                scene_backend_iso::Style::Pixel => scene_backend_iso::render(&scene),
+                scene_backend_iso::Style::Maquette => scene_backend_iso::render_maquette(
+                    &scene,
+                    scene_backend_iso::MaquetteOptions {
+                        supersample: style.supersample(),
+                    },
+                ),
+                scene_backend_iso::Style::PixelArt(p) => scene_backend_iso::render_pixel_art(
+                    &scene,
+                    scene_backend_iso::MaquetteOptions {
+                        supersample: style.supersample(),
+                    },
+                    p,
+                ),
+                scene_backend_iso::Style::Loft => scene_backend_iso::render_loft(
+                    &scene,
+                    scene_backend_iso::MaquetteOptions {
+                        supersample: style.supersample(),
+                    },
+                ),
+            },
+            _ => scene_backend_ortho::render(&scene),
+        }
     }
     .map_err(|error| source.report(&error))?;
     create_parent(&out)?;
@@ -707,8 +1075,9 @@ fn sheet_inputs(source: &Source, root: &Path) -> Result<SheetInputs, String> {
 }
 
 #[allow(clippy::too_many_lines)]
-fn sprites(arguments: &Value, root: &Path) -> Result<Value, String> {
+fn sprites(arguments: &Value, root: &Path, trust: TrustMode) -> Result<Value, String> {
     let source = Source::load(root, arguments)?;
+    let filter = parse_mcp_filters(arguments, root, trust)?;
     let (objects, materials, scene_scale, scene_projection, light, shadow, halo) =
         sheet_inputs(&source, root)?;
     let scale_inferred = arguments["scale"].is_null() && scene_scale.is_none();
@@ -821,8 +1190,16 @@ fn sprites(arguments: &Value, root: &Path) -> Result<Value, String> {
             Projection::Top | Projection::Front | Projection::Side => Some(scale),
         },
     };
-    let report = scene_export_sprites::export(&objects, &materials, &options, &out)
-        .map_err(|error| format!("error[{}]: {}", error.code, error.message))?;
+    let report = scene_export_sprites::export_with_filter(
+        &objects,
+        &materials,
+        &options,
+        filter
+            .as_ref()
+            .map(|c| c as &dyn scene_render::GbufferFilter),
+        &out,
+    )
+    .map_err(|error| format!("error[{}]: {}", error.code, error.message))?;
     let shown = |path: &Path| {
         path.strip_prefix(root)
             .unwrap_or(path)
@@ -942,7 +1319,7 @@ fn import_map(arguments: &Value, root: &Path) -> Result<Value, String> {
     Ok(text(lines.join("\n")))
 }
 
-fn create_parent(path: &Path) -> Result<(), String> {
+pub(crate) fn create_parent(path: &Path) -> Result<(), String> {
     match path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => fs::create_dir_all(parent)
             .map_err(|error| format!("cannot create `{}`: {error}", parent.display())),

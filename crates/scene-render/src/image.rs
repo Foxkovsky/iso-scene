@@ -173,14 +173,30 @@ pub fn write_png(image: &Image, path: &Path) -> Result<(), String> {
 ///
 /// Returns an error when the encoder or destination rejects the image.
 pub fn encode_png(image: &Image, writer: impl std::io::Write) -> Result<(), String> {
+    encode_png_with_filter(image, writer, png::FilterType::Paeth)
+}
+
+/// Fast lossless PNG encoding for interactive live previews (skips Paeth row filtering).
+///
+/// Decodes to the exact same RGBA pixels as [`encode_png`].
+///
+/// # Errors
+///
+/// Returns an error when the encoder or destination rejects the image.
+pub fn encode_png_fast(image: &Image, writer: impl std::io::Write) -> Result<(), String> {
+    encode_png_with_filter(image, writer, png::FilterType::NoFilter)
+}
+
+fn encode_png_with_filter(
+    image: &Image,
+    writer: impl std::io::Write,
+    filter: png::FilterType,
+) -> Result<(), String> {
     let mut encoder = png::Encoder::new(writer, image.width, image.height);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
-    // Fast deflate keeps encoding cheap; the Paeth row filter suits flat
-    // pixel-art areas and makes files about a third smaller than the default
-    // filter at the same speed.
     encoder.set_compression(png::Compression::Fast);
-    encoder.set_filter(png::FilterType::Paeth);
+    encoder.set_filter(filter);
     let mut writer = encoder
         .write_header()
         .map_err(|cause| format!("cannot write PNG header: {cause}"))?;

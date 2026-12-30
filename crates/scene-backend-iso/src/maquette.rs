@@ -20,8 +20,13 @@
     clippy::module_name_repetitions
 )]
 
+mod gbuffer;
 mod loft;
-pub use loft::{loft_layers, render_loft};
+pub use gbuffer::{
+    FrozenAssets, render_filter_base_gbuffer, render_filtered, render_filtered_layers,
+    render_filtered_sprite, render_gbuffer, render_gbuffer_with_assets,
+};
+pub use loft::{loft_layers, render_loft, render_loft_with_origin};
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -29,9 +34,9 @@ use std::sync::Arc;
 
 use rayon::prelude::*;
 
-use scene_core::{CompiledObject, Primitive, SceneGraph, rotate_xy};
+use scene_core::{CompiledObject, PartFrame, Primitive, SceneGraph, rotate_xy};
 use scene_render::material::Light;
-use scene_render::{Image, MeshFace, Palette, Texture};
+use scene_render::{Image, MeshFace, Palette, Texture, TextureSpace};
 use scene_syntax::Diagnostic;
 use scene_syntax::ast::{Background, RenderKind};
 
@@ -86,9 +91,20 @@ impl Default for MaquetteOptions {
 /// Returns `E0604` for a non-isometric scene, `E0606` for an invalid
 /// supersample factor, and `E0602` when the intermediate image is too large.
 pub fn render_maquette(scene: &SceneGraph, options: MaquetteOptions) -> Result<Image, Diagnostic> {
+    render_maquette_with_origin(scene, options).map(|(image, _)| image)
+}
+
+/// Render a whole scene in the smooth maquette style, returning the image and its pixel origin.
+///
+/// # Errors
+///
+/// Returns the same diagnostics as [`render_maquette`].
+pub fn render_maquette_with_origin(
+    scene: &SceneGraph,
+    options: MaquetteOptions,
+) -> Result<(Image, [f64; 2]), Diagnostic> {
     let prepared = prepare(scene)?;
-    let (image, _) = render_prepared(scene, &prepared, options, None)?;
-    Ok(image)
+    render_prepared(scene, &prepared, options, None)
 }
 
 /// Render a whole scene as a voxel model in the smooth maquette style.
@@ -277,6 +293,8 @@ fn lit_sprite(
 // Geometry collection
 // ---------------------------------------------------------------------------
 
+const NO_LOCAL_FRAME: u32 = u32::MAX;
+
 struct Surface {
     points: Vec<[f64; 3]>,
     normal: [f64; 3],
@@ -285,6 +303,8 @@ struct Surface {
     /// Index into [`Prepared::occluders`], or `None` for decals.
     occluder: Option<usize>,
     emissive: bool,
+    /// Optional index into [`Prepared::local_frames`] (only set for `space = "local"`).
+    local_frame: u32,
     decal: Option<DecalSurface>,
 }
 
@@ -302,6 +322,7 @@ struct Aabb {
 struct Prepared {
     loft: bool,
     surfaces: Vec<Surface>,
+    local_frames: Vec<(PartFrame, [f64; 3])>,
     occluders: Vec<Aabb>,
     bvh: Bvh,
 }
@@ -315,6 +336,7 @@ fn prepare_with(scene: &SceneGraph, loft: bool) -> Result<Prepared, Diagnostic> 
     let mut images = BTreeMap::new();
     super::preload_decals(scene, &mut images)?;
     let mut surfaces = Vec::new();
+    let mut local_frames = Vec::new();
     let mut occluders = Vec::new();
     let mut solids = Vec::new();
 
@@ -348,13 +370,15 @@ fn prepare_with(scene: &SceneGraph, loft: bool) -> Result<Prepared, Diagnostic> 
                     .iter()
                     .map(|point| instance.to_world(*point))
                     .collect();
+                let normal = face_normal(&points);
                 surfaces.push(Surface {
-                    normal: face_normal(&points),
+                    normal,
                     points,
                     albedo: [255, 255, 255],
                     texture: None,
                     occluder: None,
                     emissive: false,
+                    local_frame: NO_LOCAL_FRAME,
                     decal: Some(DecalSurface {
                         image,
                         uv: [[u0, 0.0], [u1, 0.0], [u1, 1.0], [u0, 1.0]],
@@ -379,9 +403,26 @@ fn prepare_with(scene: &SceneGraph, loft: bool) -> Result<Prepared, Diagnostic> 
             };
             let albedo = palette.emission.unwrap_or(palette.top);
             let emissive = palette.emission.is_some();
-            for MeshFace { points, .. } in
-                scene_render::mesh::surface_faces(&part.primitive, palette.edge_radius)
+            let needs_local = palette
+                .texture
+                .as_ref()
+                .is_some_and(|texture| texture.space == TextureSpace::Local);
+            let world_to_local = needs_local.then(|| instance.world_to_local_frame(part.frame));
+            for MeshFace {
+                points,
+                normal: mesh_normal,
+                ..
+            } in scene_render::mesh::surface_faces(&part.primitive, palette.edge_radius)
             {
+                let local_frame = if let Some(frame) = world_to_local {
+                    let idx = u32::try_from(local_frames.len()).unwrap_or(NO_LOCAL_FRAME);
+                    if idx != NO_LOCAL_FRAME {
+                        local_frames.push((frame, part.frame.to_local_normal(mesh_normal)));
+                    }
+                    idx
+                } else {
+                    NO_LOCAL_FRAME
+                };
                 let points: Vec<[f64; 3]> = points
                     .into_iter()
                     .map(|point| instance.to_world(point))
@@ -393,6 +434,7 @@ fn prepare_with(scene: &SceneGraph, loft: bool) -> Result<Prepared, Diagnostic> 
                     texture: palette.texture.clone(),
                     occluder,
                     emissive,
+                    local_frame,
                     decal: None,
                 });
             }
@@ -420,6 +462,7 @@ fn prepare_with(scene: &SceneGraph, loft: bool) -> Result<Prepared, Diagnostic> 
             texture: palette.texture.clone(),
             occluder: Some(occluder),
             emissive: palette.emission.is_some(),
+            local_frame: NO_LOCAL_FRAME,
             decal: None,
         });
     }
@@ -429,6 +472,7 @@ fn prepare_with(scene: &SceneGraph, loft: bool) -> Result<Prepared, Diagnostic> 
     Ok(Prepared {
         loft,
         surfaces,
+        local_frames,
         occluders,
         bvh,
     })
@@ -519,6 +563,7 @@ fn prepare_voxel(scene: &SceneGraph, voxels_per_block: f64) -> Result<Prepared, 
                 texture: None,
                 occluder: Some(occluder),
                 emissive: false,
+                local_frame: NO_LOCAL_FRAME,
                 decal: None,
             });
         }
@@ -530,6 +575,7 @@ fn prepare_voxel(scene: &SceneGraph, voxels_per_block: f64) -> Result<Prepared, 
                 texture: None,
                 occluder: Some(occluder),
                 emissive: false,
+                local_frame: NO_LOCAL_FRAME,
                 decal: None,
             });
         }
@@ -541,6 +587,7 @@ fn prepare_voxel(scene: &SceneGraph, voxels_per_block: f64) -> Result<Prepared, 
                 texture: None,
                 occluder: Some(occluder),
                 emissive: false,
+                local_frame: NO_LOCAL_FRAME,
                 decal: None,
             });
         }
@@ -568,6 +615,7 @@ fn prepare_voxel(scene: &SceneGraph, voxels_per_block: f64) -> Result<Prepared, 
             texture: palette.texture.clone(),
             occluder: Some(occluder),
             emissive: palette.emission.is_some(),
+            local_frame: NO_LOCAL_FRAME,
             decal: None,
         });
     }
@@ -576,6 +624,7 @@ fn prepare_voxel(scene: &SceneGraph, voxels_per_block: f64) -> Result<Prepared, 
     Ok(Prepared {
         loft: false,
         surfaces,
+        local_frames: Vec::new(),
         occluders,
         bvh,
     })
@@ -1027,14 +1076,21 @@ pub fn maquette_layers(
     scene: &SceneGraph,
     options: MaquetteOptions,
 ) -> Result<(Image, Image), Diagnostic> {
+    maquette_layers_with_origin(scene, options).map(|(base, normals, _)| (base, normals))
+}
+
+pub(super) fn maquette_layers_with_origin(
+    scene: &SceneGraph,
+    options: MaquetteOptions,
+) -> Result<(Image, Image, [f64; 2]), Diagnostic> {
     let prepared = prepare(scene)?;
     let mut normals = Image {
         width: 0,
         height: 0,
         rgba: Vec::new(),
     };
-    let (base, _) = render_prepared(scene, &prepared, options, Some(&mut normals))?;
-    Ok((base, normals))
+    let (base, origin) = render_prepared(scene, &prepared, options, Some(&mut normals))?;
+    Ok((base, normals, origin))
 }
 
 fn normal_layer(
@@ -1458,7 +1514,28 @@ fn shade(
     let normal = surface.normal;
     let mut albedo = surface.albedo;
     if let Some(texture) = &surface.texture {
-        albedo = texture.shade(albedo, world);
+        if texture.space == TextureSpace::World
+            && texture.texels_per_block.is_none()
+            && texture.image.is_none()
+        {
+            albedo = texture.shade(albedo, world);
+        } else {
+            let (local_point, local_normal) =
+                if texture.space == TextureSpace::Local && surface.local_frame != NO_LOCAL_FRAME {
+                    let (frame, lnorm) = prepared.local_frames[surface.local_frame as usize];
+                    (Some(frame.to_local(world)), Some(lnorm))
+                } else {
+                    (None, None)
+                };
+            albedo = scene_render::eval_texture_albedo(
+                texture,
+                albedo,
+                world,
+                normal,
+                local_point,
+                local_normal,
+            );
+        }
     }
     let mut linear = srgb_to_linear(albedo);
     let decal_alpha = gbuffer.decal_alpha[index];
@@ -1521,6 +1598,29 @@ fn ambient_occlusion(
     radius: f64,
     strength: f64,
 ) -> f64 {
+    ambient_occlusion_bvh(
+        &prepared.bvh,
+        &prepared.occluders,
+        origin,
+        normal,
+        hash,
+        skip,
+        radius,
+        strength,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn ambient_occlusion_bvh(
+    bvh: &Bvh,
+    occluders: &[Aabb],
+    origin: [f64; 3],
+    normal: [f64; 3],
+    hash: f64,
+    skip: Option<usize>,
+    radius: f64,
+    strength: f64,
+) -> f64 {
     let (tangent, bitangent) = basis(normal);
     let mut occlusion = 0.0;
     for sample in 0..AO_SAMPLES {
@@ -1537,11 +1637,7 @@ fn ambient_occlusion(
             tangent[1] * local[0] + bitangent[1] * local[1] + normal[1] * local[2],
             tangent[2] * local[0] + bitangent[2] * local[1] + normal[2] * local[2],
         ]);
-        if let Some(hit) =
-            prepared
-                .bvh
-                .nearest(&prepared.occluders, origin, direction, radius, skip)
-        {
+        if let Some(hit) = bvh.nearest(occluders, origin, direction, radius, skip) {
             occlusion += (1.0 - hit / radius).max(0.0);
         }
     }
@@ -1554,6 +1650,24 @@ fn ambient_occlusion(
 /// a contact-AO radius, but it still hides most of the sky.
 fn sky_visibility(
     prepared: &Prepared,
+    origin: [f64; 3],
+    normal: [f64; 3],
+    hash: f64,
+    skip: Option<usize>,
+) -> f64 {
+    sky_visibility_bvh(
+        &prepared.bvh,
+        &prepared.occluders,
+        origin,
+        normal,
+        hash,
+        skip,
+    )
+}
+
+fn sky_visibility_bvh(
+    bvh: &Bvh,
+    occluders: &[Aabb],
     origin: [f64; 3],
     normal: [f64; 3],
     hash: f64,
@@ -1575,10 +1689,7 @@ fn sky_visibility(
             tangent[1] * local[0] + bitangent[1] * local[1] + normal[1] * local[2],
             tangent[2] * local[0] + bitangent[2] * local[1] + normal[2] * local[2],
         ]);
-        if !prepared
-            .bvh
-            .occluded(&prepared.occluders, origin, direction, SKY_RADIUS, skip)
-        {
+        if !bvh.occluded(occluders, origin, direction, SKY_RADIUS, skip) {
             visible += 1;
         }
     }
@@ -1587,6 +1698,17 @@ fn sky_visibility(
 
 fn sun_visibility(
     prepared: &Prepared,
+    origin: [f64; 3],
+    sun: [f64; 3],
+    hash: f64,
+    skip: Option<usize>,
+) -> f64 {
+    sun_visibility_bvh(&prepared.bvh, &prepared.occluders, origin, sun, hash, skip)
+}
+
+fn sun_visibility_bvh(
+    bvh: &Bvh,
+    occluders: &[Aabb],
     origin: [f64; 3],
     sun: [f64; 3],
     hash: f64,
@@ -1604,10 +1726,7 @@ fn sun_visibility(
             sun[1] + tangent[1] * radius * angle.cos() + bitangent[1] * radius * angle.sin(),
             sun[2] + tangent[2] * radius * angle.cos() + bitangent[2] * radius * angle.sin(),
         ]);
-        if !prepared
-            .bvh
-            .occluded(&prepared.occluders, origin, direction, 1_000.0, skip)
-        {
+        if !bvh.occluded(occluders, origin, direction, 1_000.0, skip) {
             visible += 1;
         }
     }

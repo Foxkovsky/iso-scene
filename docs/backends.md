@@ -15,10 +15,14 @@ default light keeps the palette pixels. `specular` adds a sun highlight to lit
 faces, `metallic` tints it with the base colour and lowers the diffuse by up to
 25%, `roughness` sharpens the highlight; all default to `0.5`/`0`/`0`, which is
 flat shading without a highlight. A `[texture]` block is either a procedural
-`wood`/`fabric`/`glass` pattern or an `image` PNG albedo tiled in world space;
-the image replaces the face tone and is multiplied by the scene light. Image
-textures are nearest-neighbour, opaque, and available in the isometric PNG,
-Tiled atlas and sprite sheets; SVG and the ortho backend stay flat.
+`wood`/`fabric`/`glass` pattern or a tiled PNG albedo supplied via `image`.
+Textures use world coordinates by default. Set `space = "local"` to keep the
+pattern attached to a moving or rotating part. Floors stay in world space.
+The optional `texels_per_block` snaps samples to cell centres before lighting
+without changing the physical size of the pattern. PNG textures replace the
+face tone, use nearest-neighbour sampling and are treated as opaque. All four
+isometric PNG styles, Tiled atlases and sprite sheets support them. SVG and
+the ortho backend stay flat.
 `outline_width` (0..=8 px, default 1) thickens or removes the outline.
 A scene may set `floor <material>;`: the iso/SVG/ortho backends draw a ground
 plane at `z = 0` over the canvas or scene bounds, and the Tiled export builds
@@ -51,6 +55,16 @@ plus an outline. A project should normally declare `.toml` materials instead.
 | `dark` | `#6E7076` | `#56585E` | `#404248` | `#1E2026` |
 | `red` | `#A4181A` | `#841216` | `#6C1014` | `#28191B` |
 | `white` | `#F4F4F0` | `#E6E7E4` | `#D7D9D7` | `#26282E` |
+
+In addition to the 7 reserved core names above, `iso-scene` ships 22 ready-to-use
+semantic presets (`rusty_steel`, `brushed_steel`, `chrome_metal`, `cast_iron`,
+`patina_copper`, `aged_brass`, `wood_oak`, `wood_pine`, `wood_walnut`,
+`painted_wood`, `worn_leather`, `fabric_linen`, `fabric_canvas`, `fabric_olive`,
+`fabric_navy`, `raw_concrete`, `red_brick`, `cut_stone`, `warm_plaster`,
+`glazed_ceramic`, `matte_rubber`, `plant_foliage`) so scenes can choose realistic
+materials without writing TOML files. Unlike the 7 core names, semantic presets
+can be shadowed by project-local `material <name> = "...toml";` declarations.
+Run `iso-scene guide materials` or MCP `materials` to browse all presets.
 
 ## iso
 
@@ -215,9 +229,28 @@ default and its output is unchanged.
   `right` tones belong to the pixel style and are not used here. The scene's
   `sun` direction drives the key light, while the soft sky fill is part of the
   style.
-- The style is deterministic. Procedural material textures and decals are
-  sampled; a PNG albedo material falls back to its flat `color`, and
-  halo/glow is ignored.
+- The style is deterministic. It samples procedural textures, PNG albedo
+  and decals. Halo and glow are ignored.
+
+## Extended G-buffer and Blood custom filters
+
+Isometric `render`, `sprites` and `animate` accept optional custom graphical
+filters written in Blood (`--filter <file.blood>`, repeatable for sequential
+chains, `--filter-param k=v`, `--filter-config <file.toml> --trust-filters`,
+`--no-filters`, `--filter-timeout <ms>`, and `--dump-gbuffer <dir>` on `render`).
+
+- **Lazy G-buffer**: `scene-backend-iso` rasterizes only the channels declared by
+  the active filter chain (`albedo`, `lit`, `normal`, `depth`, `local_pos`,
+  `world_pos`, `material_id`, `object_id`, `primitive_id`, `alpha`, `shade`, `ao`).
+  `local_pos` and `world_pos` are interpolated directly during triangle/decal
+  rasterization so model-space procedural effects (wear, rust, grime, grain) stay
+  welded to the physical surface across 360° camera turns and animated parts.
+- **Rendering without Blood.** Omit filters or pass `--no-filters` for the
+  ordinary render path. Requesting an active filter without an available
+  compiler produces a diagnostic.
+- See `docs/blood-filters.md` and `iso-scene guide filters` for the complete API,
+  bundled filters (`patina.blood`, `outline.blood`, `palette.blood`, `console.blood`), security
+  model and performance notes.
 
 ## Output
 

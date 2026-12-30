@@ -158,6 +158,27 @@
           "type": "string",
           "default": "objects",
           "description": "Слои Tiled, которые попадают в .scene при импорте: имена через запятую или all."
+        },
+        "isoScene.trustBloodFilters": {
+          "type": "boolean",
+          "default": false,
+          "description": "Явное разрешение выполнять пользовательские фильтры Blood (.blood) в доверенном рабочем пространстве. По умолчанию отключено."
+        },
+        "isoScene.bloodFilters": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Список путей к фильтрам Blood (.blood) для предпросмотра и сборки (требует доверенного пространства и isoScene.trustBloodFilters)."
+        },
+        "isoScene.bloodFilterParams": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Параметры фильтров Blood в формате key=value."
         }
       }
     }

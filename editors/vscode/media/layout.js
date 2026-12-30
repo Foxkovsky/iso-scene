@@ -40,7 +40,20 @@ for (const el of document.querySelectorAll('[data-icon]')) {
 }
 
 let scene, selected = -1, gesture, placing, busy = true, valid = false, hand = false, space = false;
-let grid = true, matches = [], page = 0, seq = 0, pending, loadId = 0;
+let grid = true, matches = [], page = 0, seq = 0, pending, loadId = 0, consoleFrameId = 0;
+const consolePanel = typeof mountConsolePanel === 'function'
+    ? mountConsolePanel($('consoleMount'), {
+        onUpdate(state, phase) {
+            send('consoleChange', { state, phase });
+        },
+        onReset(state) {
+            send('consoleReset', { state });
+        },
+        onHoldOriginal(active) {
+            send('consoleHold', { active });
+        }
+    })
+    : null;
 const pageSize = 100;
 const fields = ['x','y','z','rotation','turn'];
 const item = () => scene?.instances[selected];
@@ -391,7 +404,17 @@ async function decode(data) {
 }
 window.addEventListener('message',async event=>{
     const m=event.data;
-    if (m.type==='dirty') {
+    if (m.type==='consoleState') {
+        consolePanel?.sync(m.state, { available: m.available, blockedReason: m.blockedReason });
+    } else if (m.type==='consoleFrame' && scene?.id===m.id) {
+        const frameToken = ++consoleFrameId;
+        let img;
+        try { img=await decode(m.image); } catch { return; }
+        if (frameToken!==consoleFrameId || !scene || scene.id!==m.id) return;
+        consolePanel?.setDraft(Boolean(m.draft));
+        if (Array.isArray(m.origin) && m.origin.length===2) scene.origin = m.origin;
+        stage.setImage?.(img, m.origin, m.displayWidth, m.displayHeight, Boolean(m.draft));
+    } else if (m.type==='dirty') {
         dirty(m.dirty);
     } else if (m.type==='loading') {
         ++loadId;

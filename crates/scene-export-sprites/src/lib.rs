@@ -285,6 +285,30 @@ pub fn export(
     options: &SheetOptions,
     out_dir: &Path,
 ) -> Result<SheetReport, Diagnostic> {
+    export_with_filter(objects, materials, options, None, out_dir)
+}
+
+/// Like [`export`], with an optional custom G-buffer filter applied to every
+/// isometric cell while reusing warm filter workers across threads.
+///
+/// # Errors
+///
+/// Returns the same diagnostics as [`export`], plus `E0606` if filters are
+/// combined with an orthographic projection and `E0607` on filter errors.
+#[allow(clippy::too_many_lines)]
+pub fn export_with_filter(
+    objects: &[SheetObject],
+    materials: &std::collections::BTreeMap<String, PathBuf>,
+    options: &SheetOptions,
+    filter: Option<&dyn scene_render::GbufferFilter>,
+    out_dir: &Path,
+) -> Result<SheetReport, Diagnostic> {
+    if filter.is_some() && options.projection != Projection::Iso {
+        return Err(error(
+            "E0606",
+            "G-buffer filters require the iso projection",
+        ));
+    }
     if objects.is_empty() {
         return Err(error("E0606", "no objects to pack"));
     }
@@ -403,7 +427,7 @@ pub fn export(
     for chunk in jobs.chunks(batch) {
         let rendered: Vec<Result<Cell, Diagnostic>> = chunk
             .par_iter()
-            .map(|job| job.render(options, materials))
+            .map(|job| job.render(options, materials, filter))
             .collect();
         for cell in rendered {
             let cell = cell?;

@@ -5,17 +5,25 @@
 ```
 source (.model / .scene)
    │
-   ├─ scene-syntax   lexer → parser → AST + diagnostics
+   ├─ scene-syntax         lexer → parser → AST + diagnostics
    │
-   ├─ scene-core     name/type validation → evaluation → SceneGraph
+   ├─ scene-core           validation → evaluation → SceneGraph (+ SourceRef spans)
    │
-   └─ backend        iso | top | front | side | voxel | tiled
-                        │
-                        └─ PNG / SVG / VOX / TMJ
+   ├─ scene-render         shared rasterizer, palettes, semantic presets,
+   │                       SurfaceProvider seam (MapSynth / 3D PBR ready), lazy Gbuffer
+   │
+   ├─ backend              iso | top | front | side | voxel | tiled
+   │                          │
+   │                          ├─ [optional] scene-filter-blood (Blood custom filters)
+   │                          │
+   │                          └─ PNG / SVG / Sprite Sheet / Animation / VOX / TMJ
 ```
 
-`SceneGraph` is the only interface between the language and rendering. It
-contains:
+`SceneGraph` is the only interface between the language and rendering. Geometry,
+physical surface evaluation (`SurfaceProvider`), rasterization / future 3D export,
+and artistic stylization (`GbufferFilter`) are independent stages so one declarative
+model can target isometric pixel art, multi-angle sprites, voxels and future 3D PBR
+exports without coupling the language parser to filters or material engines.
 
 - axis-aligned solids (boxes, cylinders, spheres, slants, ramps) in blocks;
 - transformed instances with world-space vertices;
@@ -30,14 +38,16 @@ Backends never parse source and never know about `.model` or `.scene`.
 | Crate | Responsibility |
 |---|---|
 | `scene-syntax` | tokens, spans, parser, AST, diagnostics |
-| `scene-core` | validation, evaluation, fuel, `SceneGraph` |
-| `scene-render` | shared rasterizer, image, palettes, primitive meshes |
-| `scene-backend-iso` | 2:1 isometric rasterizer |
+| `scene-core` | validation, evaluation, fuel, `SceneGraph`, source span tracking |
+| `scene-render` | shared rasterizer, image, palettes, semantic presets, `SurfaceProvider` seam, lazy `Gbuffer`, primitive meshes |
+| `scene-filter-blood` | optional Blood custom filter compiler cache, capability sandbox (`caps: []`), framed binary `ISBF` v1 worker pool |
+| `scene-backend-iso` | 2:1 isometric rasterizer + lazy G-buffer capture |
 | `scene-backend-ortho` | top / front / side rasterizer |
 | `scene-backend-voxel` | occupancy sampling → VOX |
+| `scene-export-sprites` | sprite sheets and animations (with optional filter chain reuse) |
 | `scene-export-tiled` | TMJ + tileset JSON |
-| `scene-cli` | build, preview, export |
-| `scene-server` | editor and agent services: help topics from the spec, the limits table, JSON-RPC transport, the language server and the MCP server |
+| `scene-cli` | check, eval, render, sprites, animate, guide, capabilities, export |
+| `scene-server` | editor and agent services: spec help, AI-compact `guide`, `capabilities`, material search, LSP, and multimodal MCP (`preview`, `inspect`, `multiview`, `zoom`, `compare`, ...) |
 
 ## Model and scene
 
@@ -113,6 +123,7 @@ keeps that true.
   root. Symlinks and `..` escapes are rejected.
 - All allocations derived from input are capped (see `docs/spec.md`, §9).
 - Render dimensions are capped before allocating buffers.
+- Custom Blood filters require explicit trusted mode (`--trust-filters`, explicit CLI `--filter`, `iso-scene mcp --trust-filters`, or trusted VS Code workspace + `isoScene.trustBloodFilters`), compile with `caps: []` (no Fs/Net/Env/Process/FFI), and run in isolated native worker processes with per-frame timeouts and RSS limits. Core `iso-scene` works with zero external dependencies when Blood is absent.
 
 ## Testing strategy
 

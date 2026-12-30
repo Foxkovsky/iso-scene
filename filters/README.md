@@ -1,10 +1,10 @@
 # Blood Pixel-Art Filters for `iso-scene`
 
 This directory contains the shared Blood filter library (`lib/iso_filter.blood`)
-and ready-to-use artistic post-processing filters. The filter commands below
-need an `iso-scene` built from the current source tree (not the published
-0.14.0 release) and the Blood compiler available through `PATH` or
-`ISO_SCENE_BLOOD`; plain renders without `--filter` need neither.
+and ready-to-use artistic post-processing filters. [Install the CLI](../README.md#install)
+and run the examples from the repository root. Active filters require the
+Blood compiler in `PATH` or at the path specified by `ISO_SCENE_BLOOD`.
+Plain renders work without Blood.
 
 ## Built-in filters
 
@@ -38,8 +38,9 @@ need an `iso-scene` built from the current source tree (not the published
     `0.63`.
   - `mix=1` — `0..1` blend between the original lit colour (`0`) and the
     nearest of the 48 inks (`1`). The editor shows `0..100 %` and maps `100 %`
-    to `1`. `mix=0` is a true bypass of the Console stage: the output is
-    pixel-identical to the unfiltered render, even without the Blood compiler.
+    to `1`. At `mix=0` the engine skips the bundled Console stage entirely.
+    Other active filters still run and require Blood. With Console as the only
+    stage, zero mix reproduces the unfiltered render even without Blood.
 
 ## Material `texels_per_block` vs Console `cells`
 

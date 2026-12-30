@@ -5,7 +5,17 @@ use std::sync::Arc;
 
 use crate::image::{Image, read_png};
 
-/// Procedural surface texture, evaluated per pixel in world coordinates.
+/// Coordinate space in which a surface texture is evaluated.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TextureSpace {
+    /// World coordinates in blocks (default; preserves legacy scenes and floors).
+    #[default]
+    World,
+    /// Part/object-local coordinates and local face normal (moves and rotates with the part).
+    Local,
+}
+
+/// Procedural or image surface texture, evaluated before lighting.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Texture {
     pub kind: TextureKind,
@@ -16,6 +26,10 @@ pub struct Texture {
     pub seed: f64,
     /// Optional albedo image; when present it replaces the procedural pattern.
     pub image: Option<Arc<Image>>,
+    /// Coordinate space (`world` by default, or `local`).
+    pub space: TextureSpace,
+    /// Optional surface sampling density in texels per block (cell-center quantized).
+    pub texels_per_block: Option<f64>,
 }
 
 /// Supported procedural patterns.
@@ -27,13 +41,100 @@ pub enum TextureKind {
     Fabric,
     /// Diagonal sheen bands.
     Glass,
-    /// An albedo image sampled in world space.
+    /// An albedo image sampled in the configured texture space.
     Image,
 }
 
+/// Snap a coordinate in blocks to the centre of its texel cell at `density` texels/block.
+#[must_use]
+#[inline]
+pub fn quantize_center(value: f64, density: f64) -> f64 {
+    ((value * density).floor() + 0.5) / density
+}
+
 impl Texture {
-    /// Modulate a flat face colour at a world position.
+    /// Project a 3D surface point onto 2D face coordinates in blocks.
+    ///
+    /// In [`TextureSpace::World`], keeps the legacy unsigned dominant-axis
+    /// projection. In [`TextureSpace::Local`], uses a fixed signed 6-face basis
+    /// in the part's own coordinate system so world rotation never switches UV
+    /// axes or flips image orientation.
     #[must_use]
+    #[inline]
+    pub fn face_uv_blocks(&self, point: [f64; 3], normal: [f64; 3]) -> [f64; 2] {
+        let ax = normal[0].abs();
+        let ay = normal[1].abs();
+        let az = normal[2].abs();
+        match self.space {
+            TextureSpace::World => {
+                if az >= ax && az >= ay {
+                    [point[0], point[1]]
+                } else if ax >= ay {
+                    [point[1], point[2]]
+                } else {
+                    [point[0], point[2]]
+                }
+            }
+            TextureSpace::Local => {
+                if az >= ax && az >= ay {
+                    if normal[2] >= 0.0 {
+                        [point[0], point[1]]
+                    } else {
+                        [point[0], -point[1]]
+                    }
+                } else if ax >= ay {
+                    if normal[0] >= 0.0 {
+                        [point[1], point[2]]
+                    } else {
+                        [-point[1], point[2]]
+                    }
+                } else if normal[1] >= 0.0 {
+                    [point[0], point[2]]
+                } else {
+                    [-point[0], point[2]]
+                }
+            }
+        }
+    }
+
+    /// Map a 3D surface point and normal in the texture's coordinate space to
+    /// tiling image UV coordinates, preserving `scale` and image aspect ratio.
+    #[must_use]
+    #[inline]
+    pub fn face_uv(&self, point: [f64; 3], normal: [f64; 3], image: &Image) -> [f64; 2] {
+        let [u_blocks, v_blocks] = self.face_uv_blocks(point, normal);
+        let aspect = f64::from(image.height.max(1)) / f64::from(image.width.max(1));
+        [u_blocks / self.scale, v_blocks / (self.scale * aspect)]
+    }
+
+    /// Sample an albedo image texture at `(point, normal)` in the texture's
+    /// coordinate space, applying cell-center quantization when
+    /// `texels_per_block` is configured.
+    #[must_use]
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    pub fn sample_image_albedo(&self, point: [f64; 3], normal: [f64; 3]) -> Option<[u8; 3]> {
+        let image = self.image.as_ref()?;
+        let [mut u_blocks, mut v_blocks] = self.face_uv_blocks(point, normal);
+        if let Some(density) = self.texels_per_block {
+            u_blocks = quantize_center(u_blocks, density);
+            v_blocks = quantize_center(v_blocks, density);
+        }
+        let aspect = f64::from(image.height.max(1)) / f64::from(image.width.max(1));
+        let u = (u_blocks / self.scale).rem_euclid(1.0);
+        let v = (v_blocks / (self.scale * aspect)).rem_euclid(1.0);
+        let width = image.width.max(1);
+        let height = image.height.max(1);
+        let x = (u * f64::from(width)).floor().min(f64::from(width - 1)) as u32;
+        let y = ((1.0 - v) * f64::from(height))
+            .floor()
+            .min(f64::from(height - 1)) as u32;
+        let px = image.pixel(x, y);
+        Some([px[0], px[1], px[2]])
+    }
+
+    /// Modulate a flat face colour at a 3D position.
+    #[must_use]
+    #[inline]
     pub fn shade(&self, base: [u8; 3], world: [f64; 3]) -> [u8; 3] {
         use std::f64::consts::{PI, TAU};
         let spacing = self.scale.max(0.1);
@@ -62,6 +163,37 @@ impl Texture {
             tone(base[1], factor),
             tone(base[2], factor),
         ]
+    }
+
+    /// Modulate a flat face colour at `(point, normal)`, snapping to cell
+    /// centres (with a tiny inward normal bias so flat box faces never shimmer
+    /// across grid planes) when `texels_per_block` is set.
+    #[must_use]
+    #[inline]
+    pub fn shade_at(&self, base: [u8; 3], point: [f64; 3], normal: [f64; 3]) -> [u8; 3] {
+        if let Some(density) = self.texels_per_block {
+            let quantized = [
+                quantize_center(point[0] - normal[0] * 1e-5, density),
+                quantize_center(point[1] - normal[1] * 1e-5, density),
+                quantize_center(point[2] - normal[2] * 1e-5, density),
+            ];
+            self.shade(base, quantized)
+        } else {
+            self.shade(base, point)
+        }
+    }
+
+    /// Evaluate the pre-lighting sRGB albedo for either an image texture or a
+    /// procedural pattern at `(point, normal)` in this texture's coordinate space.
+    #[must_use]
+    #[inline]
+    pub fn eval_albedo(&self, base: [u8; 3], point: [f64; 3], normal: [f64; 3]) -> [u8; 3] {
+        if self.image.is_some() {
+            if let Some(sampled) = self.sample_image_albedo(point, normal) {
+                return sampled;
+            }
+        }
+        self.shade_at(base, point, normal)
     }
 }
 
@@ -207,10 +339,360 @@ fn palette(top: [u8; 3], right: [u8; 3], left: [u8; 3], line: [u8; 3]) -> Palett
     }
 }
 
-/// Built-in material palette by name.
+/// Descriptive entry for a built-in material or semantic preset.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BuiltinMaterialInfo {
+    pub name: &'static str,
+    pub category: &'static str,
+    pub description: &'static str,
+    pub color_hex: &'static str,
+    pub roughness: f64,
+    pub metallic: f64,
+    pub specular: f64,
+    /// Core built-ins cannot be shadowed by `material <name> = ...;`; semantic
+    /// presets can be freely overridden by project-local TOML files.
+    pub core: bool,
+}
+
+/// Complete catalog of built-in core materials and ready-to-use semantic presets.
+const BUILTIN_CATALOG: &[BuiltinMaterialInfo] = &[
+    // --- Core built-ins (original 7, byte-identical palettes) ---
+    BuiltinMaterialInfo {
+        name: "wood",
+        category: "core",
+        description: "Neutral clay-grey default wood placeholder",
+        color_hex: "#B0B2B6",
+        roughness: 0.5,
+        metallic: 0.0,
+        specular: 0.0,
+        core: true,
+    },
+    BuiltinMaterialInfo {
+        name: "metal",
+        category: "core",
+        description: "Neutral mid-grey metal placeholder",
+        color_hex: "#969AA0",
+        roughness: 0.5,
+        metallic: 0.0,
+        specular: 0.0,
+        core: true,
+    },
+    BuiltinMaterialInfo {
+        name: "light",
+        category: "core",
+        description: "Light neutral grey",
+        color_hex: "#CED0D4",
+        roughness: 0.5,
+        metallic: 0.0,
+        specular: 0.0,
+        core: true,
+    },
+    BuiltinMaterialInfo {
+        name: "glass",
+        category: "core",
+        description: "Cool translucent-look blue-teal window glass",
+        color_hex: "#96BEC8",
+        roughness: 0.5,
+        metallic: 0.0,
+        specular: 0.0,
+        core: true,
+    },
+    BuiltinMaterialInfo {
+        name: "dark",
+        category: "core",
+        description: "Dark neutral slate",
+        color_hex: "#6E7076",
+        roughness: 0.5,
+        metallic: 0.0,
+        specular: 0.0,
+        core: true,
+    },
+    BuiltinMaterialInfo {
+        name: "red",
+        category: "core",
+        description: "Accent crimson red",
+        color_hex: "#A4181A",
+        roughness: 0.5,
+        metallic: 0.0,
+        specular: 0.0,
+        core: true,
+    },
+    BuiltinMaterialInfo {
+        name: "white",
+        category: "core",
+        description: "Warm off-white matte surface",
+        color_hex: "#F4F4F0",
+        roughness: 0.5,
+        metallic: 0.0,
+        specular: 0.0,
+        core: true,
+    },
+    // --- Semantic presets: metals ---
+    BuiltinMaterialInfo {
+        name: "rusty_steel",
+        category: "metal",
+        description: "Weathered iron-oxide industrial steel",
+        color_hex: "#8F513B",
+        roughness: 0.82,
+        metallic: 0.55,
+        specular: 0.18,
+        core: false,
+    },
+    BuiltinMaterialInfo {
+        name: "brushed_steel",
+        category: "metal",
+        description: "Satin machined stainless steel",
+        color_hex: "#A3AAB2",
+        roughness: 0.34,
+        metallic: 0.88,
+        specular: 0.65,
+        core: false,
+    },
+    BuiltinMaterialInfo {
+        name: "chrome_metal",
+        category: "metal",
+        description: "Polished bright chrome fittings",
+        color_hex: "#CFD6DC",
+        roughness: 0.16,
+        metallic: 0.96,
+        specular: 0.85,
+        core: false,
+    },
+    BuiltinMaterialInfo {
+        name: "cast_iron",
+        category: "metal",
+        description: "Dark matte heavy cast iron",
+        color_hex: "#45484F",
+        roughness: 0.78,
+        metallic: 0.72,
+        specular: 0.25,
+        core: false,
+    },
+    BuiltinMaterialInfo {
+        name: "patina_copper",
+        category: "metal",
+        description: "Oxidized verdigris-tinted copper",
+        color_hex: "#6E9887",
+        roughness: 0.66,
+        metallic: 0.58,
+        specular: 0.30,
+        core: false,
+    },
+    BuiltinMaterialInfo {
+        name: "aged_brass",
+        category: "metal",
+        description: "Warm dulled hardware brass",
+        color_hex: "#C89D48",
+        roughness: 0.42,
+        metallic: 0.85,
+        specular: 0.55,
+        core: false,
+    },
+    // --- Semantic presets: wood ---
+    BuiltinMaterialInfo {
+        name: "wood_oak",
+        category: "wood",
+        description: "Warm honey-brown grained oak timber",
+        color_hex: "#B57F4A",
+        roughness: 0.62,
+        metallic: 0.0,
+        specular: 0.15,
+        core: false,
+    },
+    BuiltinMaterialInfo {
+        name: "wood_pine",
+        category: "wood",
+        description: "Pale golden planed pine lumber",
+        color_hex: "#D6B07A",
+        roughness: 0.68,
+        metallic: 0.0,
+        specular: 0.10,
+        core: false,
+    },
+    BuiltinMaterialInfo {
+        name: "wood_walnut",
+        category: "wood",
+        description: "Deep rich chocolate walnut wood",
+        color_hex: "#6A4732",
+        roughness: 0.56,
+        metallic: 0.0,
+        specular: 0.18,
+        core: false,
+    },
+    BuiltinMaterialInfo {
+        name: "painted_wood",
+        category: "wood",
+        description: "Soft cream-painted joinery trim",
+        color_hex: "#DFD5BF",
+        roughness: 0.58,
+        metallic: 0.0,
+        specular: 0.14,
+        core: false,
+    },
+    // --- Semantic presets: fabric & leather ---
+    BuiltinMaterialInfo {
+        name: "worn_leather",
+        category: "fabric",
+        description: "Scuffed warm cognac saddle leather",
+        color_hex: "#8A4F30",
+        roughness: 0.64,
+        metallic: 0.0,
+        specular: 0.22,
+        core: false,
+    },
+    BuiltinMaterialInfo {
+        name: "fabric_linen",
+        category: "fabric",
+        description: "Woven oatmeal natural linen cloth",
+        color_hex: "#CFC4AC",
+        roughness: 0.88,
+        metallic: 0.0,
+        specular: 0.04,
+        core: false,
+    },
+    BuiltinMaterialInfo {
+        name: "fabric_canvas",
+        category: "fabric",
+        description: "Heavy utility khaki-sand tarpaulin canvas",
+        color_hex: "#B2A46C",
+        roughness: 0.90,
+        metallic: 0.0,
+        specular: 0.03,
+        core: false,
+    },
+    BuiltinMaterialInfo {
+        name: "fabric_olive",
+        category: "fabric",
+        description: "Muted field-olive upholstery cloth",
+        color_hex: "#6E7B54",
+        roughness: 0.86,
+        metallic: 0.0,
+        specular: 0.04,
+        core: false,
+    },
+    BuiltinMaterialInfo {
+        name: "fabric_navy",
+        category: "fabric",
+        description: "Deep woven navy-blue upholstery",
+        color_hex: "#384E6B",
+        roughness: 0.86,
+        metallic: 0.0,
+        specular: 0.05,
+        core: false,
+    },
+    // --- Semantic presets: architecture & misc ---
+    BuiltinMaterialInfo {
+        name: "raw_concrete",
+        category: "architecture",
+        description: "Poured structural grey concrete",
+        color_hex: "#9B9A93",
+        roughness: 0.90,
+        metallic: 0.0,
+        specular: 0.05,
+        core: false,
+    },
+    BuiltinMaterialInfo {
+        name: "red_brick",
+        category: "architecture",
+        description: "Fired terracotta building brick",
+        color_hex: "#A8523B",
+        roughness: 0.88,
+        metallic: 0.0,
+        specular: 0.06,
+        core: false,
+    },
+    BuiltinMaterialInfo {
+        name: "cut_stone",
+        category: "architecture",
+        description: "Dressed warm limestone block",
+        color_hex: "#B9B2A2",
+        roughness: 0.85,
+        metallic: 0.0,
+        specular: 0.08,
+        core: false,
+    },
+    BuiltinMaterialInfo {
+        name: "warm_plaster",
+        category: "architecture",
+        description: "Matte interior stucco wall plaster",
+        color_hex: "#E6DEC8",
+        roughness: 0.92,
+        metallic: 0.0,
+        specular: 0.03,
+        core: false,
+    },
+    BuiltinMaterialInfo {
+        name: "glazed_ceramic",
+        category: "architecture",
+        description: "Smooth satin off-white porcelain tile",
+        color_hex: "#E9ECEB",
+        roughness: 0.22,
+        metallic: 0.0,
+        specular: 0.65,
+        core: false,
+    },
+    BuiltinMaterialInfo {
+        name: "matte_rubber",
+        category: "industrial",
+        description: "Charcoal tire and gasket rubber",
+        color_hex: "#38363B",
+        roughness: 0.92,
+        metallic: 0.0,
+        specular: 0.06,
+        core: false,
+    },
+    BuiltinMaterialInfo {
+        name: "plant_foliage",
+        category: "nature",
+        description: "Lush mid-green indoor/outdoor leaves",
+        color_hex: "#58864D",
+        roughness: 0.72,
+        metallic: 0.0,
+        specular: 0.12,
+        core: false,
+    },
+];
+
+/// Full catalog of built-in materials and ready-to-use semantic presets.
 #[must_use]
+pub fn builtin_catalog() -> &'static [BuiltinMaterialInfo] {
+    BUILTIN_CATALOG
+}
+
+/// Whether `name` is one of the 7 reserved core built-in materials.
+#[must_use]
+pub fn is_core_builtin(name: &str) -> bool {
+    BUILTIN_CATALOG.iter().any(|m| m.core && m.name == name)
+}
+
+/// Whether `name` is a ready-to-use semantic preset (overridable by project files).
+#[must_use]
+pub fn is_preset_builtin(name: &str) -> bool {
+    BUILTIN_CATALOG.iter().any(|m| !m.core && m.name == name)
+}
+
+fn preset_palette(
+    base: [u8; 3],
+    outline: [u8; 3],
+    roughness: f64,
+    metallic: f64,
+    specular: f64,
+    texture: Option<Texture>,
+) -> Palette {
+    let mut p = tone_pair(base, outline);
+    p.roughness = roughness;
+    p.metallic = metallic;
+    p.specular = specular;
+    p.texture = texture;
+    p
+}
+
+/// Built-in material palette by name (core built-ins and semantic presets).
+#[must_use]
+#[allow(clippy::too_many_lines)]
 pub fn builtin(name: &str) -> Option<Palette> {
     let palette = match name {
+        // Original 7 core built-ins (never alter RGB values — preserves legacy renders).
         "wood" => palette(
             [0xB0, 0xB2, 0xB6],
             [0x8A, 0x8D, 0x92],
@@ -252,6 +734,246 @@ pub fn builtin(name: &str) -> Option<Palette> {
             [0xE6, 0xE7, 0xE4],
             [0xD7, 0xD9, 0xD7],
             [0x26, 0x28, 0x2E],
+        ),
+        // Semantic presets for immediate declarative authoring (LLM & human friendly).
+        "rusty_steel" => preset_palette(
+            [0x8F, 0x51, 0x3B],
+            [0x2A, 0x1F, 0x1E],
+            0.82,
+            0.55,
+            0.18,
+            None,
+        ),
+        "brushed_steel" => preset_palette(
+            [0xA3, 0xAA, 0xB2],
+            [0x22, 0x25, 0x2B],
+            0.34,
+            0.88,
+            0.65,
+            None,
+        ),
+        "chrome_metal" => preset_palette(
+            [0xCF, 0xD6, 0xDC],
+            [0x24, 0x28, 0x30],
+            0.16,
+            0.96,
+            0.85,
+            None,
+        ),
+        "cast_iron" => preset_palette(
+            [0x45, 0x48, 0x4F],
+            [0x1A, 0x1B, 0x20],
+            0.78,
+            0.72,
+            0.25,
+            None,
+        ),
+        "patina_copper" => preset_palette(
+            [0x6E, 0x98, 0x87],
+            [0x20, 0x2B, 0x28],
+            0.66,
+            0.58,
+            0.30,
+            None,
+        ),
+        "aged_brass" => preset_palette(
+            [0xC8, 0x9D, 0x48],
+            [0x2C, 0x23, 0x18],
+            0.42,
+            0.85,
+            0.55,
+            None,
+        ),
+        "wood_oak" => preset_palette(
+            [0xB5, 0x7F, 0x4A],
+            [0x2C, 0x21, 0x1A],
+            0.62,
+            0.0,
+            0.15,
+            Some(Texture {
+                kind: TextureKind::Wood,
+                axis: 0,
+                scale: 0.45,
+                strength: 0.08,
+                seed: 3.0,
+                image: None,
+                space: TextureSpace::World,
+                texels_per_block: None,
+            }),
+        ),
+        "wood_pine" => preset_palette(
+            [0xD6, 0xB0, 0x7A],
+            [0x33, 0x28, 0x1E],
+            0.68,
+            0.0,
+            0.10,
+            Some(Texture {
+                kind: TextureKind::Wood,
+                axis: 0,
+                scale: 0.55,
+                strength: 0.07,
+                seed: 7.0,
+                image: None,
+                space: TextureSpace::World,
+                texels_per_block: None,
+            }),
+        ),
+        "wood_walnut" => preset_palette(
+            [0x6A, 0x47, 0x32],
+            [0x22, 0x19, 0x15],
+            0.56,
+            0.0,
+            0.18,
+            Some(Texture {
+                kind: TextureKind::Wood,
+                axis: 0,
+                scale: 0.40,
+                strength: 0.09,
+                seed: 11.0,
+                image: None,
+                space: TextureSpace::World,
+                texels_per_block: None,
+            }),
+        ),
+        "painted_wood" => preset_palette(
+            [0xDF, 0xD5, 0xBF],
+            [0x2D, 0x2A, 0x25],
+            0.58,
+            0.0,
+            0.14,
+            None,
+        ),
+        "worn_leather" => preset_palette(
+            [0x8A, 0x4F, 0x30],
+            [0x2B, 0x1C, 0x16],
+            0.64,
+            0.0,
+            0.22,
+            None,
+        ),
+        "fabric_linen" => preset_palette(
+            [0xCF, 0xC4, 0xAC],
+            [0x30, 0x2D, 0x28],
+            0.88,
+            0.0,
+            0.04,
+            Some(Texture {
+                kind: TextureKind::Fabric,
+                axis: 0,
+                scale: 0.35,
+                strength: 0.05,
+                seed: 1.0,
+                image: None,
+                space: TextureSpace::World,
+                texels_per_block: None,
+            }),
+        ),
+        "fabric_canvas" => preset_palette(
+            [0xB2, 0xA4, 0x6C],
+            [0x2B, 0x27, 0x1E],
+            0.90,
+            0.0,
+            0.03,
+            Some(Texture {
+                kind: TextureKind::Fabric,
+                axis: 0,
+                scale: 0.40,
+                strength: 0.06,
+                seed: 2.0,
+                image: None,
+                space: TextureSpace::World,
+                texels_per_block: None,
+            }),
+        ),
+        "fabric_olive" => preset_palette(
+            [0x6E, 0x7B, 0x54],
+            [0x22, 0x26, 0x1E],
+            0.86,
+            0.0,
+            0.04,
+            Some(Texture {
+                kind: TextureKind::Fabric,
+                axis: 0,
+                scale: 0.35,
+                strength: 0.05,
+                seed: 5.0,
+                image: None,
+                space: TextureSpace::World,
+                texels_per_block: None,
+            }),
+        ),
+        "fabric_navy" => preset_palette(
+            [0x38, 0x4E, 0x6B],
+            [0x1A, 0x21, 0x2C],
+            0.86,
+            0.0,
+            0.05,
+            Some(Texture {
+                kind: TextureKind::Fabric,
+                axis: 0,
+                scale: 0.35,
+                strength: 0.05,
+                seed: 9.0,
+                image: None,
+                space: TextureSpace::World,
+                texels_per_block: None,
+            }),
+        ),
+        "raw_concrete" => preset_palette(
+            [0x9B, 0x9A, 0x93],
+            [0x2A, 0x2A, 0x2C],
+            0.90,
+            0.0,
+            0.05,
+            None,
+        ),
+        "red_brick" => preset_palette(
+            [0xA8, 0x52, 0x3B],
+            [0x2D, 0x1D, 0x1A],
+            0.88,
+            0.0,
+            0.06,
+            None,
+        ),
+        "cut_stone" => preset_palette(
+            [0xB9, 0xB2, 0xA2],
+            [0x2E, 0x2C, 0x29],
+            0.85,
+            0.0,
+            0.08,
+            None,
+        ),
+        "warm_plaster" => preset_palette(
+            [0xE6, 0xDE, 0xC8],
+            [0x33, 0x30, 0x2B],
+            0.92,
+            0.0,
+            0.03,
+            None,
+        ),
+        "glazed_ceramic" => preset_palette(
+            [0xE9, 0xEC, 0xEB],
+            [0x2A, 0x2D, 0x32],
+            0.22,
+            0.0,
+            0.65,
+            None,
+        ),
+        "matte_rubber" => preset_palette(
+            [0x38, 0x36, 0x3B],
+            [0x17, 0x16, 0x1A],
+            0.92,
+            0.0,
+            0.06,
+            None,
+        ),
+        "plant_foliage" => preset_palette(
+            [0x58, 0x86, 0x4D],
+            [0x1E, 0x2B, 0x1D],
+            0.72,
+            0.0,
+            0.12,
+            None,
         ),
         _ => return None,
     };
@@ -370,6 +1092,35 @@ pub fn load(path: &Path) -> Result<Palette, String> {
     Ok(palette)
 }
 
+fn parse_texture_space(value: Option<&toml::Value>) -> Result<TextureSpace, String> {
+    match value {
+        None => Ok(TextureSpace::World),
+        Some(v) => match v.as_str() {
+            Some("world") => Ok(TextureSpace::World),
+            Some("local") => Ok(TextureSpace::Local),
+            Some(other) => Err(format!(
+                "unknown `texture.space` `{other}` (expected \"world\" or \"local\")"
+            )),
+            None => Err("`texture.space` must be a string (\"world\" or \"local\")".to_owned()),
+        },
+    }
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn parse_texels_per_block(value: Option<&toml::Value>) -> Result<Option<f64>, String> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let number = value
+        .as_float()
+        .or_else(|| value.as_integer().map(|v| v as f64))
+        .ok_or_else(|| "`texture.texels_per_block` must be a positive number".to_owned())?;
+    if !number.is_finite() || number <= 0.0 {
+        return Err("`texture.texels_per_block` must be a positive finite number".to_owned());
+    }
+    Ok(Some(number))
+}
+
 #[allow(clippy::cast_precision_loss)]
 fn parse_texture(
     value: Option<&toml::Value>,
@@ -400,6 +1151,8 @@ fn parse_texture(
         }
         None => None,
     };
+    let space = parse_texture_space(table.get("space"))?;
+    let texels_per_block = parse_texels_per_block(table.get("texels_per_block"))?;
     let kind = if image.is_some() {
         TextureKind::Image
     } else {
@@ -435,11 +1188,11 @@ fn parse_texture(
         }
     };
     let scale = number("scale", 4.0)?;
-    if scale <= 0.0 {
+    if !scale.is_finite() || scale <= 0.0 {
         return Err("`texture.scale` must be positive".to_owned());
     }
     let strength = number("strength", 0.08)?;
-    if strength < 0.0 {
+    if !strength.is_finite() || strength < 0.0 {
         return Err("`texture.strength` must not be negative".to_owned());
     }
     Ok(Some(Texture {
@@ -449,6 +1202,8 @@ fn parse_texture(
         strength,
         seed: number("seed", 0.0)?,
         image,
+        space,
+        texels_per_block,
     }))
 }
 
@@ -588,6 +1343,8 @@ mod tests {
             strength: 0.2,
             seed: 0.0,
             image: None,
+            space: super::TextureSpace::World,
+            texels_per_block: None,
         };
         let first = texture.shade([200, 150, 100], [0.0, 0.0, 0.0]);
         let second = texture.shade([200, 150, 100], [2.0, 0.0, 0.0]);
@@ -610,7 +1367,99 @@ mod tests {
         assert_eq!(texture.axis, 2);
         assert!((texture.scale - 4.0).abs() < 1e-9);
         assert!((texture.seed - 7.0).abs() < 1e-9);
+        assert_eq!(texture.space, super::TextureSpace::World);
+        assert_eq!(texture.texels_per_block, None);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn texture_space_and_texels_per_block_are_parsed_and_validated() {
+        let dir =
+            std::env::temp_dir().join(format!("iso-scene-material-space-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+
+        let valid = dir.join("local.toml");
+        std::fs::write(
+            &valid,
+            "color = \"#BD8953\"\n[texture]\ntype = \"wood\"\naxis = \"x\"\nscale = 0.5\nspace = \"local\"\ntexels_per_block = 4\n",
+        )
+        .expect("write");
+        let palette = load(&valid).expect("load local");
+        let tex = palette.texture.expect("texture");
+        assert_eq!(tex.space, super::TextureSpace::Local);
+        assert_eq!(tex.texels_per_block, Some(4.0));
+
+        let explicit_world = dir.join("world.toml");
+        std::fs::write(
+            &explicit_world,
+            "color = \"#BD8953\"\n[texture]\ntype = \"fabric\"\nscale = 1.0\nspace = \"world\"\n",
+        )
+        .expect("write");
+        let tex_w = load(&explicit_world)
+            .expect("load world")
+            .texture
+            .expect("tex");
+        assert_eq!(tex_w.space, super::TextureSpace::World);
+        assert_eq!(tex_w.texels_per_block, None);
+
+        for (name, body, expected) in [
+            (
+                "bad_space.toml",
+                "color = \"#FFFFFF\"\n[texture]\ntype = \"wood\"\nspace = \"screen\"\n",
+                "texture.space",
+            ),
+            (
+                "non_string_space.toml",
+                "color = \"#FFFFFF\"\n[texture]\ntype = \"wood\"\nspace = 42\n",
+                "texture.space",
+            ),
+            (
+                "zero_density.toml",
+                "color = \"#FFFFFF\"\n[texture]\ntype = \"wood\"\ntexels_per_block = 0\n",
+                "texels_per_block",
+            ),
+            (
+                "neg_density.toml",
+                "color = \"#FFFFFF\"\n[texture]\ntype = \"wood\"\ntexels_per_block = -4.0\n",
+                "texels_per_block",
+            ),
+            (
+                "str_density.toml",
+                "color = \"#FFFFFF\"\n[texture]\ntype = \"wood\"\ntexels_per_block = \"coarse\"\n",
+                "texels_per_block",
+            ),
+        ] {
+            let path = dir.join(name);
+            std::fs::write(&path, body).expect("write bad");
+            let err = load(&path).expect_err(name);
+            assert!(
+                err.contains(expected),
+                "{name}: expected `{expected}` in `{err}`"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn cell_center_quantization_is_constant_inside_each_cell_and_stable_on_box_faces() {
+        let texture = Texture {
+            kind: TextureKind::Wood,
+            axis: 0,
+            scale: 0.7,
+            strength: 0.25,
+            seed: 2.0,
+            image: None,
+            space: super::TextureSpace::Local,
+            texels_per_block: Some(4.0),
+        };
+        // Cell [0.0, 0.25) x [0.25, 0.5) on top face z = 1.0 ± 1e-9 must evaluate identically.
+        let a = texture.shade_at([180, 120, 80], [0.05, 0.30, 1.0 - 1e-9], [0.0, 0.0, 1.0]);
+        let b = texture.shade_at([180, 120, 80], [0.20, 0.45, 1.0 + 1e-9], [0.0, 0.0, 1.0]);
+        assert_eq!(a, b);
+        // Different cells produce distinct samples.
+        let c = texture.shade_at([180, 120, 80], [0.55, 0.80, 1.0], [0.0, 0.0, 1.0]);
+        assert_ne!(a, c);
     }
 }
 

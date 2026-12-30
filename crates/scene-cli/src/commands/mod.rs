@@ -7,6 +7,7 @@ pub(crate) mod inspect;
 pub(crate) mod layout;
 pub(crate) mod limits;
 pub(crate) mod material;
+pub(crate) mod preview_server;
 pub(crate) mod render;
 pub(crate) mod sprites;
 pub(crate) mod tiled;

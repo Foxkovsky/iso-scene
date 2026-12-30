@@ -328,6 +328,123 @@ impl Primitive {
     }
 }
 
+/// Origin of a compiled object or primitive in its `.model` or `.scene` file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceRef {
+    /// `None` when defined in the root file; `Some(path)` when loaded via `include`.
+    pub file: Option<PathBuf>,
+    pub span: scene_syntax::Span,
+}
+
+/// Inverse affine transform from a part's current coordinates back to its
+/// authored local coordinate frame.
+///
+/// Stored once per [`Part`] during evaluation so `origin` shifts, nested
+/// `use ... at ... rot ...` placements and mirrored `use`d sub-objects retain
+/// their original local axes and coordinates without allocating per pixel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PartFrame {
+    /// 2x2 orthogonal linear map applied to `(x, y)` (row-major).
+    pub xy: [[f64; 2]; 2],
+    /// Translation added after the 2x2 linear map: `local = xy * p_xy + offset`.
+    pub offset: [f64; 3],
+}
+
+impl PartFrame {
+    /// Identity mapping (`local == current`).
+    pub const IDENTITY: Self = Self {
+        xy: [[1.0, 0.0], [0.0, 1.0]],
+        offset: [0.0, 0.0, 0.0],
+    };
+
+    /// Map a point from the part's current space back to its authored local space.
+    #[must_use]
+    #[inline]
+    pub fn to_local(self, point: [f64; 3]) -> [f64; 3] {
+        [
+            self.xy[0][0] * point[0] + self.xy[0][1] * point[1] + self.offset[0],
+            self.xy[1][0] * point[0] + self.xy[1][1] * point[1] + self.offset[1],
+            point[2] + self.offset[2],
+        ]
+    }
+
+    /// Map a direction or surface normal from the part's current space back to
+    /// its authored local space. Since `xy` is orthogonal (rotations and axis
+    /// reflections), its inverse transpose equals `xy` itself.
+    #[must_use]
+    #[inline]
+    pub fn to_local_normal(self, normal: [f64; 3]) -> [f64; 3] {
+        [
+            self.xy[0][0] * normal[0] + self.xy[0][1] * normal[1],
+            self.xy[1][0] * normal[0] + self.xy[1][1] * normal[1],
+            normal[2],
+        ]
+    }
+
+    /// Compose `self` with an inverse step `inv_xy * q + inv_offset` so that
+    /// `result.to_local(F(p)) == self.to_local(p)`.
+    #[must_use]
+    fn compose_inverse(self, inv_xy: [[f64; 2]; 2], inv_offset: [f64; 3]) -> Self {
+        let m = self.xy;
+        let xy = [
+            [
+                m[0][0] * inv_xy[0][0] + m[0][1] * inv_xy[1][0],
+                m[0][0] * inv_xy[0][1] + m[0][1] * inv_xy[1][1],
+            ],
+            [
+                m[1][0] * inv_xy[0][0] + m[1][1] * inv_xy[1][0],
+                m[1][0] * inv_xy[0][1] + m[1][1] * inv_xy[1][1],
+            ],
+        ];
+        let offset = [
+            m[0][0] * inv_offset[0] + m[0][1] * inv_offset[1] + self.offset[0],
+            m[1][0] * inv_offset[0] + m[1][1] * inv_offset[1] + self.offset[1],
+            inv_offset[2] + self.offset[2],
+        ];
+        Self { xy, offset }
+    }
+
+    /// Update the frame after translating the part forward by `offset`.
+    #[must_use]
+    pub fn after_translate(self, offset: [f64; 3]) -> Self {
+        self.compose_inverse(
+            [[1.0, 0.0], [0.0, 1.0]],
+            [-offset[0], -offset[1], -offset[2]],
+        )
+    }
+
+    /// Update the frame after a forward quarter-turn [`rotate_xy`].
+    #[must_use]
+    pub fn after_rotate(self, rotation: u16, width: f64, depth: f64) -> Self {
+        match rotation % 360 {
+            90 => self.compose_inverse([[0.0, 1.0], [-1.0, 0.0]], [0.0, depth, 0.0]),
+            180 => self.compose_inverse([[-1.0, 0.0], [0.0, -1.0]], [width, depth, 0.0]),
+            270 => self.compose_inverse([[0.0, -1.0], [1.0, 0.0]], [width, 0.0, 0.0]),
+            _ => self,
+        }
+    }
+
+    /// Update the frame after a forward yaw [`rotate_degrees`] around the origin.
+    #[must_use]
+    pub fn after_yaw(self, degrees: f64) -> Self {
+        if degrees == 0.0 {
+            return self;
+        }
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        // Forward yaw is [[cos, -sin], [sin, cos]]; its inverse is [[cos, sin], [-sin, cos]].
+        self.compose_inverse([[cos, sin], [-sin, cos]], [0.0, 0.0, 0.0])
+    }
+
+    /// Update the frame after mirroring forward across `axis` in a `width x depth` span.
+    #[must_use]
+    pub fn after_mirror(self, axis: Axis, width: f64, depth: f64) -> Self {
+        match axis {
+            Axis::X => self.compose_inverse([[-1.0, 0.0], [0.0, 1.0]], [width, 0.0, 0.0]),
+            Axis::Y => self.compose_inverse([[1.0, 0.0], [0.0, -1.0]], [0.0, depth, 0.0]),
+        }
+    }
+}
+
 /// A primitive together with its material alias.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Part {
@@ -335,6 +452,15 @@ pub struct Part {
     pub material: Option<String>,
     /// Parts sharing a merge group are welded into one solid when rendered.
     pub group: Option<u32>,
+    /// Source file and byte span that produced this part.
+    pub source: Option<SourceRef>,
+    /// Inverse transform from this object's canonical footprint back to the
+    /// part's authored local space (preserving `origin`, nested `use` and `rot`).
+    pub frame: PartFrame,
+    /// Whether this part was imported from another object via `use`.
+    /// Direct parts keep continuous coordinates across `mirror`; imported
+    /// sub-objects mirror their own local frame symmetrically.
+    pub(crate) from_use: bool,
 }
 
 impl Part {
@@ -344,6 +470,9 @@ impl Part {
             primitive: self.primitive.rotated(rotation, width, depth),
             material: self.material.clone(),
             group: self.group,
+            source: self.source.clone(),
+            frame: self.frame.after_rotate(rotation, width, depth),
+            from_use: self.from_use,
         }
     }
 
@@ -353,6 +482,9 @@ impl Part {
             primitive: self.primitive.translated(offset),
             material: self.material.clone(),
             group: self.group,
+            source: self.source.clone(),
+            frame: self.frame.after_translate(offset),
+            from_use: self.from_use,
         }
     }
 
@@ -362,6 +494,13 @@ impl Part {
             primitive: self.primitive.mirrored(axis, width, depth),
             material: self.material.clone(),
             group: self.group,
+            source: self.source.clone(),
+            frame: if self.from_use {
+                self.frame.after_mirror(axis, width, depth)
+            } else {
+                self.frame
+            },
+            from_use: self.from_use,
         }
     }
 }
@@ -372,7 +511,42 @@ pub struct CompiledObject {
     pub name: String,
     pub width: f64,
     pub depth: f64,
+    /// Shift applied from authored coordinates (for `origin center|front`) into
+    /// the canonical `0..width`, `0..depth` footprint. Subtracting this recovers
+    /// the author's local object coordinates.
+    pub origin_shift: [f64; 3],
     pub parts: Vec<Part>,
+    /// Source file and byte span of the `object` declaration.
+    pub source: Option<SourceRef>,
+}
+
+/// Deterministic non-zero 32-bit FNV-1a identifier for a material or object name.
+#[must_use]
+pub fn stable_id(name: &str) -> u32 {
+    let mut hash: u32 = 0x811c_9dc5;
+    for byte in name.as_bytes() {
+        hash ^= u32::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    if hash == 0 { 1 } else { hash }
+}
+
+/// Stable identifier for an instance, independent of position, rotation and
+/// camera order. The first placement of an object gets `stable_id(name)`; later
+/// placements of the same object mix in their occurrence index.
+#[must_use]
+pub fn instance_object_id(name: &str, occurrence: u32) -> u32 {
+    let base = stable_id(name);
+    if occurrence == 0 {
+        return base;
+    }
+    let mut hash = base ^ occurrence.wrapping_mul(0x9e37_79b1);
+    hash ^= hash >> 16;
+    hash = hash.wrapping_mul(0x7feb_352d);
+    hash ^= hash >> 15;
+    hash = hash.wrapping_mul(0x846c_a68b);
+    hash ^= hash >> 16;
+    if hash == 0 { 1 } else { hash }
 }
 
 impl CompiledObject {
@@ -440,6 +614,17 @@ impl Instance {
         };
         let (x, y) = rotate_degrees(x, y, -self.angle);
         [x, y, point[2] - self.at[2]]
+    }
+
+    /// Compose this instance's world-to-object inverse with `part_frame` into a
+    /// single affine frame mapping world points and normals straight into the
+    /// part's authored local coordinates.
+    #[must_use]
+    pub fn world_to_local_frame(&self, part_frame: PartFrame) -> PartFrame {
+        part_frame
+            .after_yaw(self.angle)
+            .after_rotate(self.rotation, self.object.width, self.object.depth)
+            .after_translate(self.at)
     }
 
     /// World-space bounds of the placed object.

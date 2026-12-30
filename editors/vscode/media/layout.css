@@ -37,8 +37,33 @@ canvas{display:block;width:100%;height:100%;touch-action:none;outline:none!impor
 #message,#loading{position:absolute;background:#202931f7;left:12px;top:60px;padding:8px 11px;border-radius:6px;max-width:calc(100% - 24px);max-height:56%;overflow:auto;line-height:1.5;color:var(--accent);box-shadow:0 2px 10px #0002}
 #message.error{background:#40252b;color:#ffc2c4;user-select:text;white-space:pre-wrap;overflow-wrap:anywhere}
 #loading{top:auto;bottom:16px;font-size:12px;pointer-events:none}
-aside{background:var(--panel);border-left:1px solid var(--line);display:grid;grid-template-rows:auto minmax(116px,1fr) auto;overflow:auto;min-width:0}
+aside{background:var(--panel);border-left:1px solid var(--line);display:grid;grid-template-rows:auto auto minmax(116px,1fr) auto;overflow:auto;min-width:0}
 aside section{padding:10px 14px 14px;border-bottom:1px solid var(--line)}
+#consoleMount{padding:6px 10px}
+#consoleMount:empty{display:none}
+.console-effects{border:1px solid var(--line);border-radius:6px;background:var(--field);font-size:12px}
+.console-summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;cursor:pointer;font-weight:600}
+.console-summary::-webkit-details-marker{display:none}
+.console-summary::before{content:'▸';display:inline-block;margin-right:4px;transition:transform .12s}
+.console-effects[open] .console-summary::before{transform:rotate(90deg)}
+.console-title{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.console-badges{display:flex;gap:4px;align-items:center}
+.console-pill{font-size:10px;font-weight:600;padding:1px 6px;border-radius:999px;background:var(--sel);color:var(--accent)}
+.console-pill.draft{background:#473619;color:#f6c66d}
+.console-body{padding:6px 8px 8px;border-top:1px solid var(--line);display:grid;gap:7px}
+.console-top{display:flex;align-items:center;justify-content:space-between}
+.console-toggle{display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-weight:500}
+.console-toggle input{width:auto;height:auto}
+.console-notice{padding:5px 7px;border-radius:4px;background:#3a2b18;color:#f2c97d;line-height:1.35;font-size:11px;white-space:normal}
+.console-controls{display:grid;gap:6px}
+.console-row{display:grid;gap:3px}
+.console-row-head{display:flex;align-items:center;justify-content:space-between;gap:4px}
+.console-num-wrap{display:inline-flex;align-items:center;gap:3px}
+.console-num-wrap input[type=number]{width:58px;height:24px;padding:0 5px;font-size:11px}
+.console-unit{color:var(--dim);font-size:11px}
+.console-row input[type=range]{width:100%;height:18px;padding:0;border:0;background:transparent;accent-color:var(--accent)}
+.console-actions{display:flex;gap:6px;flex-wrap:wrap}
+.console-actions button{flex:1;height:26px;font-size:11px;background:#272f37;border-color:var(--line)}
 .heading,#pages{justify-content:space-between}
 .heading{min-height:26px;margin-bottom:7px;gap:6px}
 h2{font-size:13px;font-weight:600;margin:0}
@@ -78,9 +103,9 @@ output{font:11px var(--font);white-space:nowrap}
 header{gap:1px;padding:0 7px}aside section{padding:7px 10px 10px}#layers .heading,.search{margin-left:10px;margin-right:10px}
 #save span,#code span{display:none}#save{padding:0 6px}#snapLabel span{display:none}.tools{left:6px;top:7px}.zoom{right:6px;bottom:7px}
 }
-@media(max-width:540px){main{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) min(39vh,228px)}
-main.collapsed{grid-template-rows:minmax(0,1fr)}aside{border-left:0;border-top:1px solid var(--line);grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto minmax(105px,1fr)}
-#inspector{grid-row:1/3;grid-column:2;border-left:1px solid var(--line)}
+@media(max-width:540px){main{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) min(42vh,260px)}
+main.collapsed{grid-template-rows:minmax(0,1fr)}aside{border-left:0;border-top:1px solid var(--line);grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto auto minmax(80px,1fr)}
+#inspector{grid-row:1/4;grid-column:2;border-left:1px solid var(--line)}
 #layers{padding-top:2px}#layers .heading,.search{display:none}.heading{margin-bottom:3px}
 #catalog{padding-bottom:6px}.coords,.angles{margin-bottom:7px}#position{display:none}
 }

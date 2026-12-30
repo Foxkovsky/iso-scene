@@ -2,6 +2,7 @@
 
 mod commands;
 mod common;
+mod filters;
 
 use std::process::ExitCode;
 
@@ -43,8 +44,11 @@ fn main() -> ExitCode {
         "sprites" => commands::sprites::sprites_scene(args.collect()),
         "limits" => commands::limits::limits(args.collect()),
         "help" => commands::help::help(args.collect()),
+        "guide" => commands::help::guide(args.collect()),
+        "capabilities" => commands::help::capabilities(args.collect()),
         "lsp" => serve(scene_server::lsp::run),
-        "mcp" => serve(scene_server::mcp::run),
+        "mcp" => serve_mcp(args.collect()),
+        "preview-server" => commands::preview_server::preview_server(args.collect()),
         other => {
             eprintln!("iso-scene: unknown command `{other}`");
             eprintln!("Try `iso-scene --help`.");
@@ -68,14 +72,19 @@ pub(crate) fn print_help() {
     println!(
         "  render/sprites  --style pixel|pixel-art|loft|maquette, --palette 32|64|128 (pixel-art), --supersample 1..4"
     );
+    println!(
+        "                  --filter <file.blood> [--filter-param k=v] (repeatable), --filter-config <file.toml> --trust-filters"
+    );
+    println!(
+        "                  --no-filters, --filter-timeout <ms>, --dump-gbuffer <dir> (render)"
+    );
     println!("                  --view iso|top|front|side, --rotate 0|90|180|270[,0,90,...]");
     println!(
         "                  (several rotations write <stem>-<angle>.png into --out, a directory)"
     );
     println!("  material <toml> <JSON patch>   preview edits as TOML and control values");
-    println!(
-        "  layout <file.scene> [--base <dir>] -o <path.png>   write ISO preview and print editor JSON"
-    );
+    println!("  layout <file.scene> [--base <dir>] [--style ...] [--filter ...] -o <path.png>");
+    println!("                  write ISO preview and print editor JSON");
     println!("  voxel <file>    export a .scene as a MagicaVoxel .vox model");
     println!("  tiled <file>    export a .scene as an isometric Tiled map");
     println!("                  --walls <file> adds a 16-way wall tile layer with Wang set");
@@ -119,8 +128,14 @@ pub(crate) fn print_help() {
         "                  (repeatable; --durations a,b,.. --once --label <name> per animation)"
     );
     println!("  help [topic]    one section of the language spec (topics without one)");
+    println!(
+        "  guide [topic]   compact AI-ready guide (geometry|materials|filters|animation|examples|workflow|list) [--json]"
+    );
+    println!("  capabilities    show supported styles, modes, Blood & extension seams [--json]");
     println!("  lsp             run the language server on stdin/stdout");
-    println!("  mcp             run the MCP server for agents on stdin/stdout");
+    println!(
+        "  mcp             run the MCP server for agents on stdin/stdout (--trust-filters enables Blood filters)"
+    );
     println!("  limits          list every limit and its error code (--json for agents)");
     println!("  spec-version    print the implemented language version");
     println!();
@@ -148,7 +163,30 @@ fn serve(
     }
 }
 
-#[cfg(test)]
+fn serve_mcp(args: Vec<String>) -> ExitCode {
+    let mut trust = scene_filter_blood::TrustMode::Untrusted;
+    for arg in args {
+        match arg.as_str() {
+            "--trust-filters" => trust = scene_filter_blood::TrustMode::Trusted,
+            other => {
+                eprintln!("iso-scene: unexpected argument `{other}` for `mcp`");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    match scene_server::mcp::run_with_trust(
+        std::io::stdin().lock(),
+        std::io::stdout().lock(),
+        trust,
+    ) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("iso-scene: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::common::line_column;

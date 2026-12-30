@@ -1,0 +1,165 @@
+// Screen-space pixel-art contour and internal edge outline filter.
+//
+// Features:
+//   - Crisp external silhouette contour with configurable width (`width=1..3`).
+//   - Internal depth discontinuity ink placed on the far side of overlaps so
+//     thin 1px foreground details (cables, railings, legs) are never swallowed.
+//   - Internal normal-crease shading and object-boundary lines tinted cleanly
+//     with the surface hue instead of flat harsh black.
+//   - Preserves transparency outside the silhouette.
+//
+// Parameters:
+//   width=1               (1..3)  external silhouette thickness in pixels
+//   depth_threshold=0.45  (>0)    depth delta in blocks for internal contours
+//   normal_threshold=0.55 (-1..1) normal dot threshold for crease edges
+//   inner_strength=0.55   (0..1)  darkening strength of internal lines
+//   material_edges=0.30   (0..1)  subtle seam darkening across materials
+//   color=#211e23         (#hex)  external outline ink color
+//   preserve_thin=1       (0|1)   protect 1px thin strands from internal ink
+namespace outline
+
+pub fn manifest() -> iso_filter.Manifest {
+    iso_filter.Manifest {
+        api_version: iso_filter.API_VERSION,
+        channels: iso_filter.CH_LIT
+            | iso_filter.CH_NORMAL
+            | iso_filter.CH_DEPTH
+            | iso_filter.CH_OBJECT_ID
+            | iso_filter.CH_MATERIAL_ID
+            | iso_filter.CH_ALPHA,
+    }
+}
+
+priv fn is_thin_pixel(frame: iso_filter.Frame, x: u64, y: u64) -> bool {
+    let w = frame.width
+    let h = frame.height
+    let n_empty = y == 0u64 || !frame.is_solid((y - 1u64) * w + x)
+    let s_empty = y + 1u64 >= h || !frame.is_solid((y + 1u64) * w + x)
+    let w_empty = x == 0u64 || !frame.is_solid(y * w + x - 1u64)
+    let e_empty = x + 1u64 >= w || !frame.is_solid(y * w + x + 1u64)
+    (n_empty && s_empty) || (w_empty && e_empty)
+}
+
+priv fn near_subject(frame: iso_filter.Frame, x: u64, y: u64, radius: i64) -> bool {
+    let w = frame.width.to_i64()
+    let h = frame.height.to_i64()
+    let cx = x.to_i64()
+    let cy = y.to_i64()
+    for dy in -radius..=radius {
+        for dx in -radius..=radius {
+            let manhattan = (if dx < 0i64 { -dx } else { dx }) + (if dy < 0i64 { -dy } else { dy })
+            if manhattan == 0i64 || manhattan > radius { continue }
+            let nx = cx + dx
+            let ny = cy + dy
+            if nx < 0i64 || ny < 0i64 || nx >= w || ny >= h { continue }
+            let ni = ny.to_u64() * frame.width + nx.to_u64()
+            if frame.is_solid(ni) && !frame.material_at(ni).is_floor() {
+                return true
+            }
+        }
+    }
+    false
+}
+
+pub fn apply(frame: iso_filter.Frame, params: iso_filter.Params, mut out: Vec<u8>) {
+    let width_u = params.get_u64("width", 1u64)
+    let radius: i64 = if width_u < 1u64 { 1i64 } else if width_u > 3u64 { 3i64 } else { width_u.to_i64() }
+    let depth_thresh = std.f32.max(params.get_f32("depth_threshold", 0.45f32), 0.05f32)
+    let normal_thresh = params.get_f32("normal_threshold", 0.42f32)
+    let inner_str = iso_filter.clamp01(params.get_f32("inner_strength", 0.50f32))
+    let mat_str = iso_filter.clamp01(params.get_f32("material_edges", 0.30f32))
+    let ink = params.get_hex("color", iso_filter.rgb_hex(0x211e23u32))
+    let preserve_thin = params.get_bool("preserve_thin", true)
+
+    let w = frame.width
+    let h = frame.height
+
+    for y in 0u64..h {
+        for x in 0u64..w {
+            let idx = y * w + x
+            let alpha = frame.alpha_at(idx)
+
+            if alpha < 128u8 {
+                if near_subject(frame, x, y, radius) {
+                    iso_filter.put_rgba(mut out, idx, ink, 255u8)
+                } else if alpha > 0u8 {
+                    iso_filter.put_rgba(mut out, idx, frame.lit_at(idx), alpha)
+                }
+                continue
+            }
+
+            let col = frame.lit_at(idx)
+            let mat = frame.material_at(idx)
+            if mat.is_emissive() {
+                iso_filter.put_rgba(mut out, idx, col, alpha)
+                continue
+            }
+
+            // Protect 1px thin strands so internal lines never erase narrow parts.
+            if preserve_thin && is_thin_pixel(frame, x, y) {
+                iso_filter.put_rgba(mut out, idx, col, alpha)
+                continue
+            }
+
+            let d_here = frame.depth_at(idx)
+            let n_here = frame.normal_at(idx)
+            let obj_here = frame.object_id_at(idx)
+            let mat_here = frame.material_id_at(idx)
+
+            let max_depth_behind: f32 = 0.0f32
+            let min_normal_dot: f32 = 1.0f32
+            let obj_edge = false
+            let mat_edge = false
+
+            // Inspect 4-connected neighbors; draw depth/object ink only on the
+            // far/lower side so foreground silhouettes stay razor sharp.
+            for dir in 0u64..4u64 {
+                let nopt: Option<u64> = if dir == 0u64 && y > 0u64 { .Some((y - 1u64) * w + x) }
+                    else if dir == 1u64 && x > 0u64 { .Some(y * w + x - 1u64) }
+                    else if dir == 2u64 && y + 1u64 < h { .Some((y + 1u64) * w + x) }
+                    else if dir == 3u64 && x + 1u64 < w { .Some(y * w + x + 1u64) }
+                    else { .None }
+                if nopt is .Some(ni) {
+                    if !frame.is_solid(ni) { continue }
+                    let d_other = frame.depth_at(ni)
+                    let delta = d_other - d_here
+                    if delta > max_depth_behind {
+                        max_depth_behind = delta
+                    }
+                    if frame.object_id_at(ni) != obj_here && delta >= -0.05f32 {
+                        obj_edge = true
+                    }
+                    // Normal & material creases prefer south/east side for 1px crispness.
+                    if dir >= 2u64 {
+                        let n_other = frame.normal_at(ni)
+                        let dp = iso_filter.dot3(n_here, n_other)
+                        if dp < min_normal_dot && std.f32.abs(delta) < depth_thresh * 2.0f32 {
+                            min_normal_dot = dp
+                        }
+                        if frame.material_id_at(ni) != mat_here && std.f32.abs(delta) < depth_thresh * 1.5f32 {
+                            mat_edge = true
+                        }
+                    }
+                }
+            }
+
+            let out_col = col
+            if max_depth_behind > depth_thresh {
+                // Strong depth contour: blend toward dark ink.
+                let k = iso_filter.clamp01(0.45f32 + 0.50f32 * inner_str)
+                out_col = iso_filter.lerp_rgb(col, ink, k)
+            } else if obj_edge && !mat.is_floor() {
+                let k = iso_filter.clamp01(0.35f32 + 0.45f32 * inner_str)
+                out_col = iso_filter.lerp_rgb(col, ink, k)
+            } else if min_normal_dot < normal_thresh && !mat.is_floor() {
+                let crease_ink = iso_filter.lerp_rgb(iso_filter.scale_rgb(col, 0.42f32), ink, 0.45f32)
+                out_col = iso_filter.lerp_rgb(col, crease_ink, inner_str * 0.72f32)
+            } else if mat_edge && mat_str > 0.01f32 && !mat.is_floor() {
+                let seam_ink = iso_filter.lerp_rgb(iso_filter.scale_rgb(col, 0.55f32), ink, 0.35f32)
+                out_col = iso_filter.lerp_rgb(col, seam_ink, mat_str)
+            }
+
+            iso_filter.put_rgba(mut out, idx, iso_filter.clamp_rgb(out_col), alpha)
+        }
+    }
+}

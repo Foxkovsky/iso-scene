@@ -1,0 +1,14 @@
+[package]
+name = "scene-filter-blood"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+scene-render = { path = "../scene-render" }
+toml = "0.8"

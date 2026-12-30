@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use rayon::prelude::*;
+use scene_backend_iso::{MaquetteOptions, Style};
 use scene_core::SceneGraph;
-use scene_render::{Image, composite_over, write_png};
+use scene_render::{GbufferFilter, Image, composite_over, write_png};
 use scene_syntax::Diagnostic;
 use serde_json::json;
 
@@ -59,6 +60,25 @@ pub fn export_animation(
     options: &AnimateOptions,
     out_dir: &Path,
 ) -> Result<AnimateReport, Diagnostic> {
+    export_animation_styled(scene, index, options, Style::Pixel, 1, None, out_dir)
+}
+
+/// Like [`export_animation`], with a raster style and optional custom G-buffer
+/// filter applied to every frame.
+///
+/// # Errors
+///
+/// Returns the same diagnostics as [`export_animation`], plus `E0607` on filter errors.
+#[allow(clippy::too_many_arguments)]
+pub fn export_animation_styled(
+    scene: &SceneGraph,
+    index: usize,
+    options: &AnimateOptions,
+    style: Style,
+    supersample: u32,
+    filter: Option<&dyn GbufferFilter>,
+    out_dir: &Path,
+) -> Result<AnimateReport, Diagnostic> {
     validate_name(&options.name).map_err(|message| error("E0606", message))?;
     if !(1..=MAX_FRAMES).contains(&options.frames) {
         return Err(error(
@@ -69,13 +89,32 @@ pub fn export_animation(
     if !options.from.is_finite() || !options.to.is_finite() {
         return Err(error("E0606", "animation angles must be finite"));
     }
+    if index >= scene.instances.len() {
+        return Err(error("E0604", format!("scene has no instance {index}")));
+    }
     let mut transparent = scene.clone();
     transparent.background = scene_syntax::ast::Background::Transparent;
     let angles = frame_angles(options.from, options.to, options.frames);
-    let frames = scene_backend_iso::prepare_frames(&transparent, index, &angles)?;
-    let layout = frames.layout();
-    let [frame_w, frame_h] = frame_size(&layout)?;
-    let rendered = frames.render();
+
+    let (rendered, layout, [frame_w, frame_h]) = if filter.is_none() && style == Style::Pixel {
+        let frames = scene_backend_iso::prepare_frames(&transparent, index, &angles)?;
+        let layout = frames.layout();
+        let size = frame_size(&layout)?;
+        let rendered = frames.render();
+        (rendered, layout, size)
+    } else {
+        let frames: Vec<SceneGraph> = angles
+            .iter()
+            .map(|&angle| {
+                let mut frame = transparent.clone();
+                frame.instances[index].angle = angle;
+                frame
+            })
+            .collect();
+        let (rendered, layout) = render_scene_frames(&frames, style, supersample, filter)?;
+        let size = frame_size(&layout)?;
+        (rendered, layout, size)
+    };
     let sheet = pack(&rendered, &layout, [frame_w, frame_h]);
 
     fs::create_dir_all(out_dir).map_err(|cause| {
@@ -136,6 +175,36 @@ pub fn export_scene_animation(
     looped: bool,
     out_dir: &Path,
 ) -> Result<AnimateReport, Diagnostic> {
+    export_scene_animation_styled(
+        frames,
+        name,
+        duration,
+        looped,
+        Style::Pixel,
+        1,
+        None,
+        out_dir,
+    )
+}
+
+/// Like [`export_scene_animation`], with a raster style and optional custom
+/// G-buffer filter applied to every frame.
+///
+/// # Errors
+///
+/// Returns the same diagnostics as [`export_scene_animation`], plus `E0607` on
+/// filter errors.
+#[allow(clippy::too_many_arguments)]
+pub fn export_scene_animation_styled(
+    frames: &[SceneGraph],
+    name: &str,
+    duration: u32,
+    looped: bool,
+    style: Style,
+    supersample: u32,
+    filter: Option<&dyn GbufferFilter>,
+    out_dir: &Path,
+) -> Result<AnimateReport, Diagnostic> {
     validate_name(name).map_err(|message| error("E0606", message))?;
     if frames.is_empty() || frames.len() > MAX_FRAMES as usize {
         return Err(error(
@@ -143,24 +212,7 @@ pub fn export_scene_animation(
             format!("an animation needs 1..={MAX_FRAMES} frames"),
         ));
     }
-    let render = |frame: &SceneGraph| match frame.render {
-        scene_syntax::ast::RenderKind::Iso => scene_backend_iso::render_with_origin(frame),
-        _ => scene_backend_ortho::render_with_origin(frame),
-    };
-    let batch = rayon::current_num_threads().max(1);
-    let mut rendered: Vec<(Image, [f64; 2])> = Vec::with_capacity(frames.len());
-    let mut layout: Vec<([f64; 2], [u32; 2])> = Vec::with_capacity(frames.len());
-    for chunk in frames.chunks(batch) {
-        let images: Vec<Result<(Image, [f64; 2]), Diagnostic>> =
-            chunk.par_iter().map(render).collect();
-        for image in images {
-            let (image, origin) = image?;
-            layout.push((origin, [image.width, image.height]));
-            rendered.push((image, origin));
-        }
-        // The union of the frames so far, times every frame of the strip.
-        strip_size(&layout, frames.len())?;
-    }
+    let (rendered, layout) = render_scene_frames(frames, style, supersample, filter)?;
     let size = frame_size(&layout)?;
     let sheet = pack(&rendered, &layout, size);
     fs::create_dir_all(out_dir).map_err(|cause| {
@@ -183,6 +235,63 @@ pub fn export_scene_animation(
         frames: rendered.len(),
         frame_size: size,
     })
+}
+
+#[allow(clippy::type_complexity)]
+fn render_scene_frames(
+    frames: &[SceneGraph],
+    style: Style,
+    supersample: u32,
+    filter: Option<&dyn GbufferFilter>,
+) -> Result<(Vec<(Image, [f64; 2])>, Vec<([f64; 2], [u32; 2])>), Diagnostic> {
+    let options = MaquetteOptions { supersample };
+    let render = |frame: &SceneGraph| -> Result<(Image, [f64; 2]), Diagnostic> {
+        if let Some(filter) = filter {
+            return scene_backend_iso::render_filtered(frame, style, options, filter);
+        }
+        if frame.render == scene_syntax::ast::RenderKind::Iso {
+            match style {
+                Style::Pixel => scene_backend_iso::render_with_origin(frame),
+                Style::Maquette => {
+                    let (_, origin) = scene_backend_iso::render_with_origin(frame)?;
+                    let image = scene_backend_iso::render_maquette(frame, options)?;
+                    Ok((image, origin))
+                }
+                Style::PixelArt(palette) => {
+                    let (_, origin) = scene_backend_iso::render_with_origin(frame)?;
+                    let image = scene_backend_iso::render_pixel_art(frame, options, palette)?;
+                    Ok((image, origin))
+                }
+                Style::Loft => {
+                    let (_, origin) = scene_backend_iso::render_with_origin(frame)?;
+                    let image = scene_backend_iso::render_loft(frame, options)?;
+                    Ok((image, origin))
+                }
+            }
+        } else {
+            if style != Style::Pixel {
+                return Err(error(
+                    "E0606",
+                    "pixel-art, loft and maquette require `render iso` scenes",
+                ));
+            }
+            scene_backend_ortho::render_with_origin(frame)
+        }
+    };
+    let batch = rayon::current_num_threads().max(1);
+    let mut rendered: Vec<(Image, [f64; 2])> = Vec::with_capacity(frames.len());
+    let mut layout: Vec<([f64; 2], [u32; 2])> = Vec::with_capacity(frames.len());
+    for chunk in frames.chunks(batch) {
+        let images: Vec<Result<(Image, [f64; 2]), Diagnostic>> =
+            chunk.par_iter().map(render).collect();
+        for image in images {
+            let (image, origin) = image?;
+            layout.push((origin, [image.width, image.height]));
+            rendered.push((image, origin));
+        }
+        strip_size(&layout, frames.len())?;
+    }
+    Ok((rendered, layout))
 }
 
 /// Size of a frame that holds every frame aligned on one origin, checked

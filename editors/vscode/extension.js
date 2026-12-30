@@ -11,13 +11,27 @@ let reference = '';
 const drafts = new furniture.MaterialDrafts();
 const figureHelp = require('./figure_help');
 const { LspClient } = require('./lsp_client');
+const consoleEffects = require('./console_effects');
+const { PreviewClient } = require('./preview_client');
+
+const ANGLES = [0, 90, 180, 270];
 
 let panel;
 let current;
 let timer;
 let version = 0;
 let activeTab = 'iso';
+let activeAngleIndex = 0;
+let singleView = false;
+let holdOriginal = false;
+let isoImages = [null, null, null, null];
+let isoAngleStale = [false, false, false, false];
+let restAnglesTimer;
 let workspaceState;
+let consoleStore;
+let previewClient;
+let previewScheduler;
+let bloodAvailable = null;
 let previewProcess;
 let style = 'pixel-art';
 let palette = 64;
@@ -31,9 +45,84 @@ function styleFlags() {
         ...(style === 'pixel-art' ? ['--palette', String(palette)] : [])];
 }
 
+function docKeyOf(document) {
+    return document?.uri?.toString?.() || document?.uri?.fsPath || '';
+}
+
+function isTrustEnabled() {
+    const c = vscode.workspace.getConfiguration('isoScene');
+    return Boolean(vscode.workspace.isTrusted && c.get('trustBloodFilters'));
+}
+
+function ensureConsoleStore() {
+    if (!consoleStore) consoleStore = new consoleEffects.ConsoleStore(workspaceState);
+    return consoleStore;
+}
+
+function getFilterPipeline(base, document = null, hold = false, ignoreOrtho = false) {
+    const c = vscode.workspace.getConfiguration('isoScene');
+    const configuredFilters = c.get('bloodFilters') || [];
+    const configuredParams = c.get('bloodFilterParams') || [];
+    const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || base;
+    const isOrtho = !ignoreOrtho && document ? furniture.isOrtho(document.getText()) : false;
+    const state = document ? ensureConsoleStore().get(docKeyOf(document)) : consoleEffects.DEFAULT_CONSOLE;
+    return consoleEffects.buildFilterPipeline({
+        workspaceTrusted: Boolean(vscode.workspace.isTrusted),
+        trustBloodFilters: Boolean(c.get('trustBloodFilters')),
+        bloodAvailable: bloodAvailable !== false,
+        configuredFilters,
+        configuredParams,
+        workspaceRoot,
+        baseDir: base,
+        consoleState: state,
+        consolePath: consoleEffects.bundledConsolePath(__dirname),
+        isOrtho,
+        holdOriginal: hold
+    });
+}
+
+// Blood filters run ONLY in a trusted workspace with explicit user opt-in.
+// Single shared pipeline builder used by preview, layout editor, build and sprites.
+function filterFlags(base, document = null, hold = false) {
+    const pipeline = getFilterPipeline(base, document, hold, false);
+    if (pipeline.cliFlags.length === 0) {
+        const c = vscode.workspace.getConfiguration('isoScene');
+        const configured = c.get('bloodFilters') || [];
+        if (Array.isArray(configured) && configured.length > 0 && !isTrustEnabled()) {
+            output?.appendLine('iso-scene: Blood-фильтры отключены — включите доверенный режим (isoScene.trustBloodFilters).');
+        }
+    }
+    return pipeline.cliFlags;
+}
+
 // Preserve top/front/side output when the document specifies an ortho projection.
-function exportFlags(document) {
-    return furniture.isOrtho(document.getText()) ? [] : styleFlags();
+function exportFlags(document, base) {
+    return furniture.isOrtho(document.getText()) ? [] : [...styleFlags(), ...filterFlags(base, document, false)];
+}
+
+function pushConsoleStateToPreview() {
+    if (!panel || !current) return;
+    const key = docKeyOf(current);
+    const base = path.dirname(current.uri.fsPath);
+    const state = ensureConsoleStore().get(key);
+    const pipeline = getFilterPipeline(base, current, holdOriginal, true);
+    panel.webview.postMessage({
+        type: 'consoleState',
+        state,
+        available: pipeline.consoleAvailable,
+        blockedReason: pipeline.consoleBlockedReason
+    });
+}
+
+async function probeBloodAvailability() {
+    if (!previewClient) return;
+    const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    const avail = await previewClient.checkBloodAvailable((args, cwd) => runCli(args, cwd), folder);
+    if (avail !== null && avail !== bloodAvailable) {
+        bloodAvailable = avail;
+        pushConsoleStateToPreview();
+        ensureConsoleStore().emit('availability', bloodAvailable);
+    }
 }
 
 let diagnostics;
@@ -123,6 +212,50 @@ function showError(document, message) {
     if (panel) panel.webview.postMessage({ type: 'error', text });
 }
 
+async function renderIsoAngleViaServer(document, angleIndex, quality, hold) {
+    const file = document.uri.fsPath;
+    const base = path.dirname(file);
+    const root = vscode.workspace.getWorkspaceFolder?.(document.uri)?.uri.fsPath
+        || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || base;
+    const ext = path.extname(file).toLowerCase() === '.model' ? 'model' : 'scene';
+    const pipeline = getFilterPipeline(base, document, hold, true);
+    return previewClient.render({
+        doc_id: 'preview:' + docKeyOf(document),
+        source: document.getText(),
+        ext,
+        base,
+        root,
+        style,
+        palette: style === 'pixel-art' ? String(palette) : undefined,
+        supersample: 2,
+        rotate: ANGLES[angleIndex],
+        filters: pipeline.stages,
+        bypass_filters: false,
+        quality
+    });
+}
+
+function scheduleLiveConsole(phase, meta = {}) {
+    if (!panel || !current || activeTab !== 'iso' || !previewClient || !previewScheduler) {
+        if (phase === 'commit' && panel && current) schedule(current);
+        return;
+    }
+    const doc = current;
+    const docKey = docKeyOf(doc);
+    const docVersion = doc.version;
+    const sceneToken = version;
+    const angleIndex = activeAngleIndex;
+    const hold = holdOriginal;
+    const currentStyle = style;
+    const currentPalette = palette;
+    const quality = phase === 'input' ? 'draft' : 'final';
+    previewScheduler.enqueue({
+        doc, docKey, docVersion, sceneToken, angleIndex, hold, currentStyle, currentPalette, phase, quality,
+        inputTs: meta.inputTs || Date.now(),
+        inputId: meta.inputId || 0
+    });
+}
+
 async function render(document, tab, token) {
     if (!panel) return;
     const file = document.uri.fsPath;
@@ -131,21 +264,55 @@ async function render(document, tab, token) {
     if (status) status.text = '$(sync~spin) Scene';
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'iso-preview-'));
     const runPreview = (args, cwd) => runCli(args, cwd, token);
-    const flags = styleFlags();
+    const flags = [...styleFlags(), ...filterFlags(base, document, holdOriginal)];
     try {
         const source = liveFile(document, dir);
         if (tab === 'iso') {
-            // One process renders all four sides; four compiles per keystroke
-            // was the preview's main cost on big scenes.
-            const stem = path.basename(source, path.extname(source));
-            const outDir = path.join(dir, 'rotations');
-            fs.rmSync(outDir, { recursive: true, force: true });
-            await runPreview(['render', source, '--base', base, '--view', 'iso', ...flags, '--rotate', '0,90,180,270', '-o', outDir], base);
-            const images = [0, 90, 180, 270].map(
-                (degrees) => imageData(path.join(outDir, `${stem}-${degrees}.png`))
-            );
-            if (token !== version) return;
-            panel.webview.postMessage({ type: 'render', kind: 'iso', images });
+            if (previewClient) {
+                clearTimeout(restAnglesTimer);
+                const order = singleView
+                    ? [activeAngleIndex]
+                    : [activeAngleIndex, ...[0, 1, 2, 3].filter((i) => i !== activeAngleIndex)];
+                isoAngleStale = [true, true, true, true];
+                const nextImages = isoImages.slice();
+                for (const idx of order) {
+                    if (token !== version || !panel || document !== current) return;
+                    const res = await renderIsoAngleViaServer(document, idx, 'final', holdOriginal);
+                    if (token !== version || !panel || document !== current) return;
+                    nextImages[idx] = res.png_base64;
+                    isoImages[idx] = res.png_base64;
+                    isoAngleStale[idx] = false;
+                    panel.webview.postMessage({
+                        type: 'renderFrame',
+                        kind: 'iso',
+                        index: idx,
+                        image: res.png_base64,
+                        displayWidth: res.display_width,
+                        displayHeight: res.display_height,
+                        draft: Boolean(res.draft),
+                        metrics: {
+                            totalMs: res.total_ms,
+                            filterMs: res.filter_ms,
+                            baseHit: res.base_cache_hit,
+                            filterHit: res.filter_cache_hit,
+                            compileMs: res.compile_ms
+                        }
+                    });
+                }
+                if (token !== version) return;
+                if (!singleView) panel.webview.postMessage({ type: 'render', kind: 'iso', images: nextImages });
+            } else {
+                const stem = path.basename(source, path.extname(source));
+                const outDir = path.join(dir, 'rotations');
+                fs.rmSync(outDir, { recursive: true, force: true });
+                await runPreview(['render', source, '--base', base, '--view', 'iso', ...flags, '--rotate', '0,90,180,270', '-o', outDir], base);
+                const images = ANGLES.map(
+                    (degrees) => imageData(path.join(outDir, `${stem}-${degrees}.png`))
+                );
+                if (token !== version) return;
+                isoImages = images.slice();
+                panel.webview.postMessage({ type: 'render', kind: 'iso', images });
+            }
         } else if (['map','fit','materials'].includes(tab)) {
             drafts.bind(file);
             const prepared = tab === 'materials' ? await drafts.prepare(runPreview,dir) : { flags:[] };
@@ -213,6 +380,7 @@ async function render(document, tab, token) {
 function schedule(document) {
     clearTimeout(timer);
     const token = ++version;
+    previewScheduler?.invalidate();
     previewProcess?.kill();
     timer = setTimeout(() => {
         if (!panel || !document || document.isClosed) return;
@@ -220,7 +388,7 @@ function schedule(document) {
     }, config().delay);
 }
 
-function html(nonce, uri, voxUri, furnitureUri) {
+function html(nonce, uri, voxUri, furnitureUri, consolePanelUri) {
     return `<!doctype html><html lang="ru"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">
 <style>
@@ -228,18 +396,47 @@ body{margin:0;background:var(--vscode-editor-background);color:var(--vscode-fore
 nav{display:flex;flex-wrap:wrap;z-index:2;gap:4px;padding:8px;position:sticky;top:0;background:var(--vscode-editor-background)}
 button{background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground);border:0;padding:7px 10px;border-radius:6px;cursor:pointer}
 button.active{background:var(--vscode-button-background);color:var(--vscode-button-foreground)}
-#appearance:not([hidden]){display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:4px 8px 8px}
+#appearance:not([hidden]){display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:4px 8px 6px}
 #appearance label{margin-left:6px}
 #appearance select{padding:5px;border-radius:4px;border:1px solid var(--vscode-dropdown-border,transparent);background:var(--vscode-dropdown-background);color:var(--vscode-dropdown-foreground)}
+#isoBar:not([hidden]){display:flex;flex-wrap:wrap;gap:4px;align-items:center;padding:0 8px 6px}
+#isoBar button{padding:4px 8px;font-size:12px}
+#consoleMount{padding:0 8px 6px}
+.console-effects{border:1px solid var(--vscode-panel-border,#333942);border-radius:6px;background:var(--vscode-sideBar-background,#1c2127);font-size:12px}
+.console-summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;cursor:pointer;font-weight:600;user-select:none}
+.console-summary::-webkit-details-marker{display:none}
+.console-summary::before{content:'▸';display:inline-block;margin-right:6px;transition:transform .12s}
+.console-effects[open] .console-summary::before{transform:rotate(90deg)}
+.console-title{flex:1}
+.console-badges{display:flex;gap:4px;align-items:center}
+.console-pill{font-size:11px;font-weight:600;padding:1px 6px;border-radius:999px;background:var(--vscode-badge-background,#213f3d);color:var(--vscode-badge-foreground,#69e0c2)}
+.console-pill.draft{background:#473619;color:#f6c66d}
+.console-body{padding:6px 10px 10px;border-top:1px solid var(--vscode-panel-border,#333942);display:grid;gap:8px}
+.console-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.console-toggle{display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-weight:500}
+.console-notice{padding:5px 8px;border-radius:4px;background:#3a2b18;color:#f2c97d;line-height:1.35}
+.console-controls{display:grid;gap:7px}
+.console-row{display:grid;gap:3px}
+.console-row-head{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.console-num-wrap{display:inline-flex;align-items:center;gap:4px}
+.console-num-wrap input[type=number]{width:66px;padding:2px 5px;border-radius:4px;border:1px solid var(--vscode-input-border,#444c56);background:var(--vscode-input-background,#14191e);color:var(--vscode-input-foreground,inherit);font-variant-numeric:tabular-nums}
+.console-unit{color:var(--vscode-descriptionForeground,#9aa0a8);font-size:11px}
+.console-row input[type=range]{width:100%;margin:0;accent-color:#69e0c2}
+.console-actions{display:flex;gap:6px;flex-wrap:wrap;padding-top:2px}
+.console-actions button{padding:5px 9px;font-size:12px}
+.console-actions button[aria-pressed="true"]{background:var(--vscode-button-background);color:var(--vscode-button-foreground)}
 body[data-style="maquette"] #iso img,body[data-style="maquette"] #furniture canvas{image-rendering:auto}
-#info{padding:8px;white-space:pre-wrap;color:#9aa0a8}
+#info{padding:4px 8px 6px;white-space:pre-wrap;color:#9aa0a8;font-size:12px}
 img{max-width:100%;image-rendering:pixelated;display:none}
 #iso{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;padding:8px;border-radius:8px;
   background-color:#202226;
   background-image:linear-gradient(rgba(255,255,255,.06) 1px,transparent 1px),
                    linear-gradient(90deg,rgba(255,255,255,.06) 1px,transparent 1px);
   background-size:32px 32px}
-#iso figure{margin:0;padding:8px}
+#iso.single{grid-template-columns:1fr}
+#iso.single figure:not(.focused){display:none}
+#iso figure{margin:0;padding:8px;border-radius:6px;border:1px solid transparent;cursor:pointer}
+#iso figure.focused{border-color:#69e0c266;background:rgba(105,224,194,.04)}
 #iso img{display:block;margin:0 auto}
 #iso figcaption{text-align:center;color:#9aa0a8;font-size:12px;margin-top:4px}
 #views{display:none;grid-template-columns:repeat(3,1fr);gap:8px;padding:8px;border-radius:8px;
@@ -300,13 +497,22 @@ nav{flex-wrap:wrap;z-index:2}
     <option value="32">32 цвета</option><option value="64">64 цвета</option><option value="128">128 цветов</option>
   </select></label>
 </div>
+<div id="consoleMount"></div>
+<div id="isoBar" role="group" aria-label="Ракурс изометрии">
+  <button type="button" data-iso-view="all" class="active" aria-pressed="true">Все 4</button>
+  <button type="button" data-iso-angle="0" aria-pressed="false">0°</button>
+  <button type="button" data-iso-angle="1" aria-pressed="false">90°</button>
+  <button type="button" data-iso-angle="2" aria-pressed="false">180°</button>
+  <button type="button" data-iso-angle="3" aria-pressed="false">270°</button>
+  <button type="button" id="isoRotate" title="Повернуть ракурс на 90°">↻ 90°</button>
+</div>
 <div id="info">Загрузка…</div>
 <section id="furniture" hidden></section>
 <div id="iso">
-  <figure><img alt="Изометрия 0°"><figcaption>0°</figcaption></figure>
-  <figure><img alt="Изометрия 90°"><figcaption>90°</figcaption></figure>
-  <figure><img alt="Изометрия 180°"><figcaption>180°</figcaption></figure>
-  <figure><img alt="Изометрия 270°"><figcaption>270°</figcaption></figure>
+  <figure data-angle="0" class="focused"><img alt="Изометрия 0°"><figcaption>0°</figcaption></figure>
+  <figure data-angle="1"><img alt="Изометрия 90°"><figcaption>90°</figcaption></figure>
+  <figure data-angle="2"><img alt="Изометрия 180°"><figcaption>180°</figcaption></figure>
+  <figure data-angle="3"><img alt="Изометрия 270°"><figcaption>270°</figcaption></figure>
 </div>
 <div id="views">
   <figure><img alt="top"><figcaption>сверху (XY)</figcaption></figure>
@@ -318,6 +524,7 @@ nav{flex-wrap:wrap;z-index:2}
 <div id="hint"></div>
 <script nonce="${nonce}" src="${voxUri}"></script>
 <script nonce="${nonce}" src="${furnitureUri}"></script>
+<script nonce="${nonce}" src="${consolePanelUri}"></script>
 <script nonce="${nonce}" src="${uri}"></script>
 </body></html>`;
 }
@@ -330,6 +537,12 @@ function start(document) {
     current = document;
     if (!panel) {
         activeTab = 'iso';
+        activeAngleIndex = 0;
+        singleView = false;
+        holdOriginal = false;
+        isoImages = [null, null, null, null];
+        isoAngleStale = [false, false, false, false];
+        clearTimeout(restAnglesTimer);
         panel = vscode.window.createWebviewPanel('isoScenePreview', 'Scene: предпросмотр',
             vscode.ViewColumn.Beside, {
                 enableScripts: true,
@@ -339,19 +552,172 @@ function start(document) {
         const nonce = crypto.randomBytes(16).toString('hex');
         const uri = panel.webview.asWebviewUri(vscode.Uri.file(path.join(__dirname, 'media', 'viewer.js')));
         const voxUri = panel.webview.asWebviewUri(vscode.Uri.file(path.join(__dirname, 'media', 'vox.js')));
+        const consolePanelUri = panel.webview.asWebviewUri(vscode.Uri.file(path.join(__dirname, 'media', 'console_panel.js')));
         panel.webview.html = html(nonce, uri, voxUri,
-            panel.webview.asWebviewUri(vscode.Uri.file(path.join(__dirname, 'media', 'furniture.js'))));
+            panel.webview.asWebviewUri(vscode.Uri.file(path.join(__dirname, 'media', 'furniture.js'))),
+            consolePanelUri);
+        previewScheduler?.dispose();
+        previewScheduler = new consoleEffects.LiveScheduler(
+            async (job) => {
+                const res = await renderIsoAngleViaServer(job.doc, job.angleIndex, job.quality, job.hold);
+                return { res, job };
+            },
+            ({ res, job }) => {
+                if (!panel || !current || docKeyOf(current) !== job.docKey
+                    || current.version !== job.docVersion || version !== job.sceneToken
+                    || style !== job.currentStyle || palette !== job.currentPalette
+                    || activeTab !== 'iso') {
+                    return;
+                }
+                isoImages[job.angleIndex] = res.png_base64;
+                if (!res.draft) isoAngleStale[job.angleIndex] = false;
+                if (process.env.ISO_SCENE_PERF_LOG && !res.draft && res.png_base64) {
+                    try {
+                        const dir = path.dirname(process.env.ISO_SCENE_PERF_LOG);
+                        fs.writeFileSync(path.join(dir, 'last-preview-frame.png'), Buffer.from(res.png_base64, 'base64'));
+                    } catch {}
+                }
+                const perfState = process.env.ISO_SCENE_PERF_LOG
+                    ? { ...ensureConsoleStore().get(job.docKey), hold: Boolean(job.hold) }
+                    : undefined;
+                panel.webview.postMessage({
+                    type: 'renderFrame',
+                    kind: 'iso',
+                    index: job.angleIndex,
+                    image: res.png_base64,
+                    displayWidth: res.display_width,
+                    displayHeight: res.display_height,
+                    draft: Boolean(res.draft),
+                    phase: job.phase,
+                    inputTs: job.inputTs,
+                    inputId: job.inputId,
+                    trackPerf: Boolean(process.env.ISO_SCENE_PERF_LOG),
+                    metrics: {
+                        totalMs: res.total_ms,
+                        filterMs: res.filter_ms,
+                        baseMs: res.base_ms,
+                        encodeMs: res.encode_ms,
+                        baseHit: res.base_cache_hit,
+                        filterHit: res.filter_cache_hit,
+                        compileMs: res.compile_ms,
+                        supersample: res.supersample,
+                        state: perfState
+                    }
+                });
+                clearTimeout(restAnglesTimer);
+                if (job.phase === 'commit' && !singleView) {
+                    const commitToken = previewScheduler.seq;
+                    const rest = [0, 1, 2, 3].filter((i) => i !== job.angleIndex);
+                    restAnglesTimer = setTimeout(() => {
+                        (async () => {
+                            for (const idx of rest) {
+                                if (!panel || !current || singleView || previewScheduler.seq !== commitToken
+                                    || version !== job.sceneToken || docKeyOf(current) !== job.docKey
+                                    || current.version !== job.docVersion || activeTab !== 'iso') {
+                                    return;
+                                }
+                                try {
+                                    const r = await renderIsoAngleViaServer(job.doc, idx, 'final', job.hold);
+                                    if (!panel || !current || singleView || previewScheduler.seq !== commitToken
+                                        || version !== job.sceneToken || activeTab !== 'iso') {
+                                        return;
+                                    }
+                                    isoImages[idx] = r.png_base64;
+                                    isoAngleStale[idx] = false;
+                                    panel.webview.postMessage({
+                                        type: 'renderFrame',
+                                        kind: 'iso',
+                                        index: idx,
+                                        image: r.png_base64,
+                                        draft: Boolean(r.draft)
+                                    });
+                                } catch {
+                                    return;
+                                }
+                            }
+                        })();
+                    }, 350);
+                }
+            },
+            (error, job) => {
+                if (panel && current && docKeyOf(current) === job.docKey) {
+                    showError(current, error.message || error);
+                }
+            }
+        );
         panel.onDidDispose(() => {
+            const closingKey = current ? docKeyOf(current) : '';
             ++version;
+            previewScheduler?.dispose();
+            previewScheduler = undefined;
+            clearTimeout(restAnglesTimer);
             previewProcess?.kill();
+            if (closingKey) previewClient?.closeDoc('preview:' + closingKey);
             drafts.reset();
             panel = undefined;
             current = undefined;
+            holdOriginal = false;
             clearTimeout(timer);
         });
         panel.webview.onDidReceiveMessage(async (m) => {
             if (m.type === 'editScene' && current) return vscode.commands.executeCommand('isoScene.edit', current.uri);
-            if (m.type === 'ready') schedule(current);
+            if (m.type === 'ready') {
+                pushConsoleStateToPreview();
+                schedule(current);
+                probeBloodAvailability();
+            }
+            if (m.type === 'isoAngle' && Number.isInteger(m.index) && m.index >= 0 && m.index <= 3) {
+                const prevSingle = singleView;
+                activeAngleIndex = m.index;
+                if (typeof m.single === 'boolean') singleView = m.single;
+                if (current && activeTab === 'iso') {
+                    if (!isoImages[activeAngleIndex] || isoAngleStale[activeAngleIndex]) {
+                        scheduleLiveConsole('commit');
+                    } else if (prevSingle && !singleView && isoAngleStale.some(Boolean)) {
+                        scheduleLiveConsole('commit');
+                    }
+                }
+            }
+            if (m.type === 'consoleChange' && current) {
+                const key = docKeyOf(current);
+                ensureConsoleStore().set(key, m.state, 'preview');
+                isoAngleStale = [true, true, true, true];
+                clearTimeout(restAnglesTimer);
+                if (activeTab === 'iso') {
+                    scheduleLiveConsole(m.phase === 'input' ? 'input' : 'commit', { inputTs: m.inputTs, inputId: m.inputId });
+                } else if (m.phase !== 'input') {
+                    schedule(current);
+                }
+            }
+            if (m.type === 'frameDisplayed' && process.env.ISO_SCENE_PERF_LOG) {
+                try {
+                    fs.appendFileSync(process.env.ISO_SCENE_PERF_LOG, JSON.stringify({
+                        doc: current ? path.basename(current.uri.fsPath) : '',
+                        style,
+                        ...m
+                    }) + '\n');
+                } catch {}
+            }
+            if (m.type === 'consoleReset' && current) {
+                const key = docKeyOf(current);
+                ensureConsoleStore().reset(key, 'preview');
+                holdOriginal = false;
+                isoAngleStale = [true, true, true, true];
+                clearTimeout(restAnglesTimer);
+                pushConsoleStateToPreview();
+                if (activeTab === 'iso') scheduleLiveConsole('commit', { inputTs: m.inputTs, inputId: m.inputId });
+                else schedule(current);
+            }
+            if (m.type === 'consoleHold' && current) {
+                holdOriginal = Boolean(m.active);
+                isoAngleStale = [true, true, true, true];
+                clearTimeout(restAnglesTimer);
+                if (activeTab === 'iso') {
+                    scheduleLiveConsole(holdOriginal ? 'input' : 'commit', { inputTs: m.inputTs, inputId: m.inputId });
+                } else {
+                    schedule(current);
+                }
+            }
             if (m.type === 'appearance' && validAppearance(m)) {
                 style = m.style;
                 palette = m.palette;
@@ -384,6 +750,8 @@ function start(document) {
         });
     } else {
         panel.reveal(vscode.ViewColumn.Beside, true);
+        holdOriginal = false;
+        pushConsoleStateToPreview();
         schedule(document);
     }
 }
@@ -413,7 +781,7 @@ async function build(document) {
     const source = file;
     try {
         const png = path.join(outDir, `${stem}.png`);
-        await runCli(['render', source, '--base', base, ...exportFlags(document), '-o', png], base);
+        await runCli(['render', source, '--base', base, ...exportFlags(document, base), '-o', png], base);
         output.appendLine(png);
         const vox = path.join(outDir, `${stem}.vox`);
         await runCli(['voxel', source, '--base', base, '-o', vox], base);
@@ -469,7 +837,7 @@ async function sprites(document) {
         const result = await runCli([
             'sprites', path.basename(file), '--base', base,
             '--views', views.label, '--pivot', pivot.label,
-            ...exportFlags(document), ...furniture.modelScale(file), '--name', stem, '--atlas', '--debug-grid', '-o', outDir
+            ...exportFlags(document, base), ...furniture.modelScale(file), '--name', stem, '--atlas', '--debug-grid', '-o', outDir
         ], base);
         output.appendLine(result.stdout.trim());
         diagnostics.delete(document.uri);
@@ -693,8 +1061,18 @@ function activate(context) {
     workspaceState = context.workspaceState;
     const saved = workspaceState?.get('appearance');
     if (validAppearance(saved)) ({ style, palette } = saved);
+    consoleStore = new consoleEffects.ConsoleStore(workspaceState);
+    bloodAvailable = null;
     diagnostics = vscode.languages.createDiagnosticCollection('iso-scene');
     output = vscode.window.createOutputChannel('Iso Scene');
+    previewClient = new PreviewClient(cliCandidates, isTrustEnabled, (text) => output.append(text));
+    consoleStore.on('change', (docKey, _state, origin) => {
+        if (origin !== 'preview' && panel && current && docKeyOf(current) === docKey) {
+            pushConsoleStateToPreview();
+            if (activeTab === 'iso') scheduleLiveConsole('commit');
+            else schedule(current);
+        }
+    });
     status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 50);
     status.text = '$(eye) Scene';
     status.command = 'isoScene.preview';
@@ -746,12 +1124,30 @@ function activate(context) {
     });
 
     startLsp();
-    require('./layout_editor').register(vscode, context, (args, cwd, signal) => runCli(args, cwd, undefined, signal));
+    probeBloodAvailability();
+    const layoutEffects = {
+        store: consoleStore,
+        previewClient,
+        getFilterPipeline: (base, doc, hold) => getFilterPipeline(base, doc, hold, true),
+        probeBlood: probeBloodAvailability
+    };
+    require('./layout_editor').register(
+        vscode,
+        context,
+        (args, cwd, signal) => runCli(args, cwd, undefined, signal),
+        layoutEffects
+    );
 
     context.subscriptions.push(
         hover, completion, definition, symbols, diagnostics, status, output,
+        { dispose() { previewClient?.dispose(); } },
         vscode.workspace.onDidOpenTextDocument(openInLsp),
         vscode.workspace.onDidCloseTextDocument((document) => {
+            const key = docKeyOf(document);
+            if (key) {
+                previewClient?.closeDoc('preview:' + key);
+                previewClient?.closeDoc('layout:' + key);
+            }
             if (!lsp || !isScene(document)) return;
             lsp.notify('textDocument/didClose', { textDocument: { uri: document.uri.toString() } });
         }),
@@ -759,7 +1155,12 @@ function activate(context) {
             if (!lsp || !isScene(document)) return;
             lsp.notify('textDocument/didSave', { textDocument: { uri: document.uri.toString() } });
         }),
-        vscode.workspace.onDidGrantWorkspaceTrust(() => { if (!lsp) startLsp(); }),
+        vscode.workspace.onDidGrantWorkspaceTrust(() => {
+            if (!lsp) startLsp();
+            previewClient?.restart();
+            pushConsoleStateToPreview();
+            consoleStore?.emit('availability', bloodAvailable);
+        }),
         vscode.commands.registerCommand('isoScene.preview', () => {
             const doc = vscode.window.activeTextEditor?.document || current;
             if (doc?.languageId === 'iso-scene') start(doc);
@@ -800,7 +1201,19 @@ function activate(context) {
             if (current && e.document === current && panel) schedule(current);
         }),
         vscode.workspace.onDidChangeConfiguration((e) => {
-            if (e.affectsConfiguration('isoScene.executable')) restartLsp();
+            if (e.affectsConfiguration('isoScene.executable')) {
+                restartLsp();
+                previewClient?.invalidateCapabilities();
+                previewClient?.restart();
+                probeBloodAvailability();
+            }
+            if (e.affectsConfiguration('isoScene.trustBloodFilters')
+                || e.affectsConfiguration('isoScene.bloodFilters')
+                || e.affectsConfiguration('isoScene.bloodFilterParams')) {
+                previewClient?.restart();
+                pushConsoleStateToPreview();
+                consoleStore?.emit('availability', bloodAvailable);
+            }
             if (e.affectsConfiguration('isoScene') && panel) schedule(current);
         }),
         vscode.window.onDidChangeActiveTextEditor((e) => {
@@ -808,6 +1221,8 @@ function activate(context) {
                 status.show();
                 if (panel && e.document !== current) {
                     current = e.document;
+                    holdOriginal = false;
+                    pushConsoleStateToPreview();
                     schedule(current);
                 }
             } else {
@@ -820,6 +1235,10 @@ function activate(context) {
 
 function deactivate() {
     ++version;
+    previewScheduler?.dispose();
+    previewScheduler = undefined;
+    previewClient?.dispose();
+    previewClient = undefined;
     previewProcess?.kill();
     clearTimeout(timer);
     const client = lsp;
@@ -827,4 +1246,4 @@ function deactivate() {
     return client ? client.stop() : undefined;
 }
 
-module.exports = { activate, deactivate };
+module.exports = { activate, deactivate, filterFlags, exportFlags };

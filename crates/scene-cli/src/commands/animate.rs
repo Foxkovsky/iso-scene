@@ -3,14 +3,18 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use scene_backend_iso::{MAX_SUPERSAMPLE, Style};
 use scene_export_sprites::animate::{
-    AnimateOptions, export_animation, export_scene_animation, gif_to_mp4,
+    AnimateOptions, export_animation_styled, export_scene_animation_styled, gif_to_mp4,
 };
+use scene_render::GbufferFilter;
 
 use crate::common::{Args, Parsed, failed, load_scene, usage};
+use crate::filters::FilterArgs;
 
 /// Render the `animation` directives of the scene (or the one named
 /// `--animation`), each into `<out>/<name>/`.
+#[allow(clippy::too_many_arguments)]
 fn scene_animations(
     loaded: &crate::common::Loaded,
     only: Option<&str>,
@@ -18,6 +22,9 @@ fn scene_animations(
     mp4: bool,
     mp4_scale: u32,
     mp4_loops: u32,
+    style: Style,
+    supersample: u32,
+    filter: Option<&dyn GbufferFilter>,
 ) -> Parsed<ExitCode> {
     let declared = &loaded.scene.animations;
     if declared.is_empty() {
@@ -40,11 +47,14 @@ fn scene_animations(
             .frames(animation)
             .map_err(|diagnostic| loaded.report(&diagnostic))?;
         let directory = output.join(&animation.name);
-        let report = export_scene_animation(
+        let report = export_scene_animation_styled(
             &frames,
             &animation.name,
             animation.duration,
             animation.looped,
+            style,
+            supersample,
+            filter,
             &directory,
         )
         .map_err(|diagnostic| failed(&diagnostic))?;
@@ -92,10 +102,32 @@ fn run(args: Vec<String>) -> Parsed<ExitCode> {
     let mut mp4 = false;
     let mut mp4_scale = 1_u32;
     let mut mp4_loops = 1_u32;
+    let mut style = Style::Pixel;
+    let mut palette = None;
+    let mut supersample = 2_u32;
+    let mut supersample_set = false;
+    let mut filter_args = FilterArgs::default();
     let mut args = Args::new(args);
     let finite = |value: &f64| value.is_finite();
     while let Some(argument) = args.next() {
+        if filter_args.consume(&argument, &mut args)? {
+            continue;
+        }
         match argument.as_str() {
+            "--style" => {
+                let value = args.value("--style")?;
+                style = Style::parse(&value)
+                    .ok_or_else(|| usage("`--style` must be pixel, pixel-art, loft or maquette"))?;
+            }
+            "--palette" => palette = Some(args.value("--palette")?),
+            "--supersample" => {
+                supersample = args.parse(
+                    "--supersample",
+                    |n: &u32| (1..=MAX_SUPERSAMPLE).contains(n),
+                    |value| format!("invalid supersample `{value}`; use 1..={MAX_SUPERSAMPLE}"),
+                )?;
+                supersample_set = true;
+            }
             "--out" | "-o" => output = Some(PathBuf::from(args.value("--out")?)),
             "--base" => base = Some(PathBuf::from(args.value("--base")?)),
             "--object" => object_name = Some(args.value("--object")?),
@@ -143,6 +175,14 @@ fn run(args: Vec<String>) -> Parsed<ExitCode> {
         }
     }
     let path = path.ok_or_else(|| usage("`animate` needs a .scene file"))?;
+    let style = style.with_palette(palette.as_deref()).map_err(usage)?;
+    if !supersample_set {
+        supersample = style.supersample();
+    }
+    let filter_chain = filter_args.compile()?;
+    let filter_ref = filter_chain
+        .as_ref()
+        .map(|chain| chain as &dyn GbufferFilter);
     let loaded = load_scene("animate", &path, base.as_deref(), false)?;
     let output_dir = output.clone().unwrap_or_else(|| {
         let stem = Path::new(&path)
@@ -159,6 +199,9 @@ fn run(args: Vec<String>) -> Parsed<ExitCode> {
             mp4,
             mp4_scale,
             mp4_loops,
+            style,
+            supersample,
+            filter_ref,
         );
     }
     let index = loaded
@@ -190,8 +233,16 @@ fn run(args: Vec<String>) -> Parsed<ExitCode> {
         frames,
         duration,
     };
-    let report = export_animation(&loaded.scene, index, &options, &output)
-        .map_err(|diagnostic| failed(&diagnostic))?;
+    let report = export_animation_styled(
+        &loaded.scene,
+        index,
+        &options,
+        style,
+        supersample,
+        filter_ref,
+        &output,
+    )
+    .map_err(|diagnostic| failed(&diagnostic))?;
     println!(
         "wrote {} frames {}x{} ({} ms each); GIF: {}; open `{}` in Tiled",
         report.frames,

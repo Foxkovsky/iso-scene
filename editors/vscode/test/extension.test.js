@@ -229,3 +229,42 @@ test('the model catalogue includes nested rooms and ignores build output', () =>
             ['shared/character.model','stankin/student/student.model']);
     } finally { fs.rmSync(root, {recursive: true, force: true}); }
 });
+
+test('blood filter flags require both workspace trust and explicit setting', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'iso-trust-'));
+    const resolve = Module._resolveFilename;
+    const settings = { trustBloodFilters: false, bloodFilters: ['filters/patina.blood'], bloodFilterParams: ['rust=0.4'] };
+    const mockVscode = {
+        workspace: {
+            isTrusted: true,
+            workspaceFolders: [{ uri: { fsPath: dir } }],
+            getConfiguration: () => ({ get: (key) => settings[key] })
+        }
+    };
+    Module._resolveFilename = function (request, ...rest) {
+        return request === 'vscode' ? 'vscode' : resolve.call(this, request, ...rest);
+    };
+    delete require.cache[require.resolve('../extension')];
+    require.cache.vscode = { id: 'vscode', filename: 'vscode', loaded: true, exports: mockVscode };
+    try {
+        const { filterFlags } = require('../extension');
+        // Default trustBloodFilters=false must never pass --filter.
+        assert.deepStrictEqual(filterFlags(dir), []);
+        // Untrusted workspace must never pass --filter even if setting is true.
+        settings.trustBloodFilters = true;
+        mockVscode.workspace.isTrusted = false;
+        assert.deepStrictEqual(filterFlags(dir), []);
+        // Both trusted workspace and explicit opt-in pass --trust-filters + --filter + --filter-param.
+        mockVscode.workspace.isTrusted = true;
+        assert.deepStrictEqual(filterFlags(dir), [
+            '--trust-filters',
+            '--filter', path.resolve(dir, 'filters/patina.blood'),
+            '--filter-param', 'rust=0.4'
+        ]);
+    } finally {
+        delete require.cache[require.resolve('../extension')];
+        delete require.cache.vscode;
+        Module._resolveFilename = resolve;
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});

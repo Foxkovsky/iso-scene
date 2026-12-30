@@ -17,8 +17,52 @@ let pitch = 0.55;
 let zoom = 1;
 
 const appearance = document.querySelector('#appearance');
+const isoBar = document.querySelector('#isoBar');
 const paletteSelect = appearance.querySelector('#palette');
 const styleButtons = [...appearance.querySelectorAll('button[data-style]')];
+const isoFigures = [...iso.querySelectorAll('figure')];
+const isoAllBtn = isoBar?.querySelector('[data-iso-view="all"]');
+const isoAngleBtns = isoBar ? [...isoBar.querySelectorAll('button[data-iso-angle]')] : [];
+const isoRotateBtn = document.querySelector('#isoRotate');
+let activeAngleIndex = 0;
+let singleView = false;
+
+let consoleInputId = 0;
+const consolePanel = typeof window.mountConsolePanel === 'function'
+    ? window.mountConsolePanel(document.querySelector('#consoleMount'), {
+        onUpdate(state, phase) {
+            vscode.postMessage({ type: 'consoleChange', state, phase, inputTs: Date.now(), inputId: ++consoleInputId });
+        },
+        onReset(state) {
+            vscode.postMessage({ type: 'consoleReset', state, inputTs: Date.now(), inputId: ++consoleInputId });
+        },
+        onHoldOriginal(active) {
+            vscode.postMessage({ type: 'consoleHold', active, inputTs: Date.now(), inputId: ++consoleInputId });
+        }
+    })
+    : null;
+
+function updateIsoFocus(index, single) {
+    activeAngleIndex = ((index % 4) + 4) % 4;
+    if (typeof single === 'boolean') singleView = single;
+    iso.classList.toggle('single', singleView);
+    isoFigures.forEach((fig, i) => fig.classList.toggle('focused', i === activeAngleIndex));
+    if (isoAllBtn) {
+        isoAllBtn.classList.toggle('active', !singleView);
+        isoAllBtn.setAttribute('aria-pressed', String(!singleView));
+    }
+    isoAngleBtns.forEach((btn) => {
+        const active = singleView && Number(btn.dataset.isoAngle) === activeAngleIndex;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', String(active));
+    });
+    vscode.postMessage({ type: 'isoAngle', index: activeAngleIndex, single: singleView });
+}
+
+if (isoAllBtn) isoAllBtn.addEventListener('click', () => updateIsoFocus(activeAngleIndex, false));
+isoAngleBtns.forEach((btn) => btn.addEventListener('click', () => updateIsoFocus(Number(btn.dataset.isoAngle), true)));
+if (isoRotateBtn) isoRotateBtn.addEventListener('click', () => updateIsoFocus(activeAngleIndex + 1, true));
+isoFigures.forEach((fig, i) => fig.addEventListener('click', () => updateIsoFocus(i, singleView)));
 function setAppearance(style, notify) {
     document.body.dataset.style = style;
     paletteSelect.parentElement.hidden = style !== 'pixel-art';
@@ -40,7 +84,10 @@ for (const button of styleButtons) button.addEventListener('click', () => {
 });
 
 function switchTab(next) {
-    appearance.hidden = !['iso', 'map', 'fit', 'materials'].includes(next);
+    const isIsoLike = ['iso', 'map', 'fit', 'materials'].includes(next);
+    appearance.hidden = !isIsoLike;
+    if (isoBar) isoBar.hidden = next !== 'iso';
+    consolePanel?.setHidden(!isIsoLike);
     const changed = tab !== next;
     tab = next;
     if (changed) vscode.postMessage({ type: 'tab', tab: next });
@@ -195,9 +242,49 @@ window.addEventListener('resize', draw);
 
 window.addEventListener('message', (event) => {
     const m = event.data;
+    if (m.type === 'consoleState') {
+        consolePanel?.sync(m.state, { available: m.available, blockedReason: m.blockedReason });
+        return;
+    }
+    if (m.type === 'renderFrame' && m.kind === 'iso') {
+        if (!data) data = {};
+        if (!Array.isArray(data.iso)) data.iso = [null, null, null, null];
+        data.iso[m.index] = m.image;
+        const imgs = document.querySelectorAll('#iso img');
+        if (imgs[m.index] && m.image) {
+            const el = imgs[m.index];
+            if (m.displayWidth) el.style.width = m.displayWidth + 'px';
+            el.src = 'data:image/png;base64,' + m.image;
+            if (m.trackPerf && m.inputTs) {
+                const notify = () => {
+                    requestAnimationFrame(() => {
+                        vscode.postMessage({
+                            type: 'frameDisplayed',
+                            index: m.index,
+                            inputId: m.inputId || 0,
+                            phase: m.phase || 'unknown',
+                            draft: Boolean(m.draft),
+                            latencyMs: Date.now() - m.inputTs,
+                            displayedAt: Date.now(),
+                            metrics: m.metrics || null
+                        });
+                    });
+                };
+                if (typeof el.decode === 'function') el.decode().then(notify, notify);
+                else notify();
+            }
+        }
+        consolePanel?.setDraft(Boolean(m.draft));
+        if (m.metrics) {
+            const angles = ['0°', '90°', '180°', '270°'];
+            info.textContent = `Изометрия ${angles[m.index]} · ${Math.round(m.metrics.totalMs)} мс` + (m.draft ? ' (черновик)' : '');
+        }
+        return;
+    }
     if (m.type === 'status') { if (typeof m.canEdit === 'boolean') document.querySelector('#editScene').hidden = !m.canEdit; info.textContent = m.text; return; }
-    if (m.type === 'error') { info.textContent = 'Ошибка: ' + m.text; return; }
+    if (m.type === 'error') { consolePanel?.setDraft(false); info.textContent = 'Ошибка: ' + m.text; return; }
     if (m.type !== 'render') return;
+    consolePanel?.setDraft(false);
     if (!data) data = {};
     if (['map', 'fit', 'materials'].includes(m.kind)) {
         if (tab === m.kind) showFurniture(m, vscode, info);

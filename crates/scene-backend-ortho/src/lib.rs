@@ -428,11 +428,11 @@ fn palette_for(
     palettes: &BTreeMap<String, Palette>,
 ) -> Result<Palette, Diagnostic> {
     let name = name.unwrap_or("wood");
-    if let Some(palette) = builtin(name) {
-        return Ok(palette);
-    }
     if let Some(palette) = palettes.get(name) {
         return Ok(palette.clone());
+    }
+    if let Some(palette) = builtin(name) {
+        return Ok(palette);
     }
     if scene.materials.contains_key(name) {
         return Err(error("E0601", format!("material `{name}` was not loaded")));

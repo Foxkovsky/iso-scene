@@ -8,8 +8,9 @@ pub use eval::{
     compile_scene_with_fuel,
 };
 pub use geometry::{
-    Bounds, CompiledModel, CompiledObject, Halo, Instance, Part, Primitive, SceneAnimation,
-    SceneGraph, Shadow, rotate_degrees, rotate_xy,
+    Bounds, CompiledModel, CompiledObject, Halo, Instance, Part, PartFrame, Primitive,
+    SceneAnimation, SceneGraph, Shadow, SourceRef, instance_object_id, rotate_degrees, rotate_xy,
+    stable_id,
 };
 
 /// Axis-aligned extent measured in blocks.

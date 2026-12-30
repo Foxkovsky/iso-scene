@@ -8,6 +8,7 @@ use scene_backend_iso::{MAX_SUPERSAMPLE, Style};
 use scene_export_sprites::{AnimationSpec, Pivot, Projection, SheetObject, SheetOptions};
 
 use crate::common::{Args, Parsed, failed, project_root_for, read, report, usage};
+use crate::filters::FilterArgs;
 
 pub(crate) fn sprites_scene(args: Vec<String>) -> ExitCode {
     match run(args) {
@@ -22,11 +23,12 @@ fn run(args: Vec<String>) -> Parsed<ExitCode> {
     let scale_inferred = flags.scale.is_none() && inputs.scale.is_none();
     let scale = flags.scale.or(inputs.scale).unwrap_or(16);
     let projection = flags.projection.or(inputs.projection).unwrap_or_default();
-    if flags.style != Style::Pixel && projection != Projection::Iso {
+    if (flags.style != Style::Pixel || flags.filters.requested()) && projection != Projection::Iso {
         return Err(usage(
-            "pixel-art, loft and maquette are only available for the iso projection",
+            "pixel-art, loft, maquette and Blood filters are only available for the iso projection",
         ));
     }
+    let filter_chain = flags.filters.compile()?;
     // Iso cells are twice as wide as they are tall; orthographic top/front/side
     // cells are square, so a Tiled tile is `scale` wide there.
     let tile_width = flags.tile_width.or_else(|| match projection {
@@ -65,8 +67,16 @@ fn run(args: Vec<String>) -> Parsed<ExitCode> {
             .ok_or_else(|| usage(format!("unknown material {name}")))?;
         slot.clone_from(path);
     }
-    let report = scene_export_sprites::export(&objects, &render_materials, &options, &flags.output)
-        .map_err(|diagnostic| failed(&diagnostic))?;
+    let report = scene_export_sprites::export_with_filter(
+        &objects,
+        &render_materials,
+        &options,
+        filter_chain
+            .as_ref()
+            .map(|c| c as &dyn scene_render::GbufferFilter),
+        &flags.output,
+    )
+    .map_err(|diagnostic| failed(&diagnostic))?;
     if let Some(mode) = flags.inspection {
         write_inspection(
             &flags.output,
@@ -168,6 +178,7 @@ struct Flags {
     supersample: Option<u32>,
     base: Option<PathBuf>,
     animations: Vec<AnimationDraft>,
+    filters: FilterArgs,
 }
 
 #[allow(clippy::too_many_lines)]
@@ -195,6 +206,7 @@ fn parse(args: Vec<String>) -> Parsed<Flags> {
         supersample: None,
         base: None,
         animations: Vec::new(),
+        filters: FilterArgs::default(),
     };
     // Animation flags apply to the latest `--animation`; flags given before
     // the first one apply to the first.
@@ -202,6 +214,9 @@ fn parse(args: Vec<String>) -> Parsed<Flags> {
     let mut current = AnimationDraft::default();
     let mut args = Args::new(args);
     while let Some(argument) = args.next() {
+        if flags.filters.consume(&argument, &mut args)? {
+            continue;
+        }
         match argument.as_str() {
             "--out" | "-o" => flags.output = PathBuf::from(args.value("--out")?),
             "--material-preview" => {

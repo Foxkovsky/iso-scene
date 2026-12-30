@@ -14,6 +14,7 @@ scene-backend-iso = { path = "../scene-backend-iso" }
 scene-backend-ortho = { path = "../scene-backend-ortho" }
 scene-backend-voxel = { path = "../scene-backend-voxel" }
 scene-core = { path = "../scene-core" }
+scene-filter-blood = { path = "../scene-filter-blood" }
 scene-render = { path = "../scene-render" }
 scene-export-sprites = { path = "../scene-export-sprites" }
 scene-export-tiled = { path = "../scene-export-tiled" }
