@@ -511,6 +511,19 @@ pub(crate) fn inside(root: &Path, argument: Option<&str>, what: &str) -> Result<
     Ok(joined)
 }
 
+/// Project-relative source links in MCP responses use forward slashes on every
+/// platform. Keep the native path for filesystem operations and cache keys.
+pub(crate) fn source_link(root: &Path, path: &Path) -> String {
+    let relative = path.strip_prefix(root).unwrap_or(path);
+    let cleaned: PathBuf = relative
+        .components()
+        .filter(|c| !matches!(c, Component::CurDir))
+        .collect();
+    cleaned
+        .to_string_lossy()
+        .replace(std::path::MAIN_SEPARATOR, "/")
+}
+
 /// A loaded source file.
 pub(crate) struct Source {
     pub(crate) path: PathBuf,
@@ -527,12 +540,7 @@ impl Source {
         let path = inside(root, raw, what)?;
         let text = fs::read_to_string(&path)
             .map_err(|error| format!("cannot read `{}`: {error}", path.display()))?;
-        let rel = path.strip_prefix(root).unwrap_or(&path);
-        let cleaned: PathBuf = rel
-            .components()
-            .filter(|c| !matches!(c, Component::CurDir))
-            .collect();
-        let shown = cleaned.display().to_string();
+        let shown = source_link(root, &path);
         Ok(Self { path, shown, text })
     }
 

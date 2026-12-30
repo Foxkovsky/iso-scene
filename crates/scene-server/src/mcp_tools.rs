@@ -19,7 +19,7 @@ use scene_syntax::Span;
 use scene_syntax::ast::RenderKind;
 use serde_json::{Value, json};
 
-use crate::mcp::{Source, base64, create_parent, inside};
+use crate::mcp::{Source, base64, create_parent, inside, source_link};
 
 /// Default byte budget for cached preview snapshots and lazy pick maps in one MCP session.
 pub(crate) const DEFAULT_MAX_SESSION_BYTES: usize = 64 * 1024 * 1024;
@@ -1061,8 +1061,7 @@ fn span_location_cached(
 ) -> FrozenSourceLoc {
     match &src.file {
         Some(path) => {
-            let rel = path.strip_prefix(root).unwrap_or(path);
-            let shown = rel.display().to_string();
+            let shown = source_link(root, path);
             let text = file_cache
                 .entry(path.clone())
                 .or_insert_with(|| fs::read_to_string(path).unwrap_or_default());

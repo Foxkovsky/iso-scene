@@ -248,6 +248,7 @@ fn studio_preview_inspect_zoom_and_compare_share_one_coordinate_system() {
 
     // 1. preview returns stable snapshot_id and PNG matching metadata
     let m1 = reply_json(reply_by_id(&replies, 1));
+    assert_eq!(m1["path"], scene);
     let snap1 = m1["snapshot_id"]
         .as_str()
         .expect("preview must return snapshot_id");
