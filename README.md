@@ -90,10 +90,12 @@ attached to the geometry. Style: `pixel-art --palette 64`. Filter:
 ![Base render and weathered patina render of the generator side by side, with 2x details of the fuel tank and frame](examples/workshop/generator-finish.webp)
 
 > **Needs a build from source.** Blood filters (`--filter`, `filters/patina.blood`,
-> `iso-scene guide`, `iso-scene capabilities`) are in the current source tree
-> and are not part of release 0.14.0. Build the CLI with `cargo build --release`
-> or `cargo install --path crates/scene-cli`. The base render, this README and
-> the first scene works without Blood.
+> `filters/console.blood`, `iso-scene guide`, `iso-scene capabilities`) and the
+> Console panel are in the current source tree and are not part of the published
+> 0.14.0 release; a local VSIX built from this tree may still report 0.14.0.
+> Build the CLI with `cargo build --release` or `cargo install --path crates/scene-cli`,
+> with a Blood compiler in `PATH` or `ISO_SCENE_BLOOD` for filter renders. The
+> base render, this README and the first scene work without Blood.
 
 ```bash
 iso-scene render examples/workshop/generator-close.scene --style pixel-art --palette 64 \
@@ -176,8 +178,9 @@ cargo install --path crates/scene-cli     # installs the `iso-scene` binary
 
 Requires Rust 1.85 or newer. No Python, Node or GPU is needed for the CLI.
 Rebuilding the README images additionally needs Python 3 with Pillow, Chromium,
-`cwebp`, the system fonts listed in [tools/cover/README.md](tools/cover/README.md)
-and a source build for the Blood layers.
+`cwebp`, the system fonts listed in [tools/cover/README.md](tools/cover/README.md),
+a source build with Blood filters, and a Blood compiler in `PATH` or
+`ISO_SCENE_BLOOD`.
 
 ## The language at a glance
 
@@ -261,18 +264,45 @@ iso-scene render examples/workshop/generator-close.scene --style pixel-art --pal
   --filter filters/patina.blood --filter-param seed=42 -o generator-patina.png
 ```
 
-Bundled filters live in [filters/](filters/README.md): `patina.blood` (model-space
-wear, rust, grime, metal, glass, bevels), `outline.blood` (external contour and
-depth/normal/object/material creases) and `palette.blood` (16/32/64/128 colour
-grading with ordered Bayer dithering). Filter packages run sandboxed with
-`caps: []`; compiled binaries are cached, warm workers are reused across frames,
-and changing numeric `--filter-param` values does not recompile. TOML pipelines
-(`--filter-config`) require `--trust-filters`; MCP and VS Code keep filters
-untrusted until you opt in explicitly. Read
-[docs/blood-filters.md](docs/blood-filters.md) and
-[filters/README.md](filters/README.md). These filters, `guide` and
-`capabilities` are not in release 0.14.0; the base example and the rest of this
-README do not need Blood.
+The bundled filters in [filters/](filters/README.md) are optional stages of the
+same chain:
+
+- `patina.blood` — model-space wear, rust, grime, metal, glass and bevels.
+- `outline.blood` — external contour and depth/normal/object/material creases.
+- `palette.blood` — 16/32/64/128 colour grading with ordered Bayer dithering.
+- `console.blood` — a 48-ink print finish with cool shadows, warm lights,
+  3D object-local grain and ordered Bayer dithering. Parameters: `cells=8`
+  (grain density in cells per block, 0.125–96), `dither=0.63` (0–1) and
+  `mix=1` (0–1; `mix=0` bypasses the Console stage).
+
+One verified Maquette render of the existing studio scene:
+
+```bash
+iso-scene render examples/studio/studio.scene --style maquette --supersample 1 \
+  --filter filters/console.blood --filter-param cells=8 \
+  --filter-param dither=0.63 --filter-param mix=1 -o studio-console.png
+```
+
+**Console in VS Code.** Open the folder as a trusted workspace and enable
+`isoScene.trustBloodFilters` (off by default). In the preview
+(`Scene: открыть предпросмотр`), expand **Эффекты → Console** below the
+`Pixel Art` / `Loft` / `Maquette` buttons; it is shown on **Изометрия** and on
+**Как на карте**, **Примерка** and **Материалы**. In the scene editor
+(`Scene: редактировать сцену`) the same block sits in the right sidebar between
+**Модели** and **Объекты**. Tick **Включить Console** for the sliders:
+**Плотность зерна** (`яч./бл.`, logarithmic 0.125–96), **Дизеринг** (%) and
+**Сила эффекта** (%). Hold **Показать оригинал** (or Space/Enter while focused)
+to compare with the frame without Console, and release to return; **Сбросить**
+restores 8 / 63 / 100. Dither and mix are shown in percent in the editor
+(`63%` = `0.63`, `100%` = `1`).
+
+Filter packages run sandboxed with `caps: []`; compiled binaries are cached,
+warm workers are reused across frames, and changing numeric `--filter-param`
+values does not recompile. TOML pipelines (`--filter-config`) require
+`--trust-filters`; MCP needs `iso-scene mcp --trust-filters`, and VS Code needs
+both a trusted workspace and `isoScene.trustBloodFilters`. Ordinary renders work
+without Blood; read [docs/blood-filters.md](docs/blood-filters.md) and
+[filters/README.md](filters/README.md) for the contract and units.
 
 ## Outputs
 

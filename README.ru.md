@@ -93,10 +93,13 @@ iso-scene render examples/workshop/generator.scene --view side --rotate 270 \
 ![Базовый рендер и постаревший рендер с patina рядом, с увеличенными в 2 раза деталями бака и рамы](examples/workshop/generator-finish.webp)
 
 > **Нужна сборка из исходников.** Blood-фильтры (`--filter`,
-> `filters/patina.blood`, `iso-scene guide`, `iso-scene capabilities`) есть в
-> текущем дереве исходников и не входят в релиз 0.14.0. Соберите CLI через
-> `cargo build --release` или `cargo install --path crates/scene-cli`. Базовый
-> рендер, этот README и первая сцена работают без Blood.
+> `filters/patina.blood`, `filters/console.blood`, `iso-scene guide`,
+> `iso-scene capabilities`) и панель Console есть в текущем дереве исходников
+> и не входят в опубликованный релиз 0.14.0; локальный VSIX, собранный из этого
+> дерева, тоже может показывать 0.14.0. Соберите CLI через
+> `cargo build --release` или `cargo install --path crates/scene-cli`; для
+> рендеров с фильтрами нужен компилятор Blood в `PATH` или `ISO_SCENE_BLOOD`.
+> Базовый рендер, этот README и первая сцена работают без Blood.
 
 ```bash
 iso-scene render examples/workshop/generator-close.scene --style pixel-art --palette 64 \
@@ -179,8 +182,8 @@ cargo install --path crates/scene-cli     # ставит команду `iso-sce
 
 Нужен Rust 1.85 или новее. Для CLI не нужны Python, Node и GPU. Для пересборки
 иллюстраций README дополнительно нужны Python 3 с Pillow, Chromium, `cwebp`,
-системные шрифты из [tools/cover/README.md](tools/cover/README.md) и сборка из
-исходников для Blood-слоёв.
+системные шрифты из [tools/cover/README.md](tools/cover/README.md), сборка из
+исходников с Blood-фильтрами и компилятор Blood в `PATH` или `ISO_SCENE_BLOOD`.
 
 ## Язык коротко
 
@@ -264,18 +267,51 @@ iso-scene render examples/workshop/generator-close.scene --style pixel-art --pal
   --filter filters/patina.blood --filter-param seed=42 -o generator-patina.png
 ```
 
-Встроенные фильтры лежат в [filters/](filters/README.md): `patina.blood`
-(износ краски, ржавчина, грязь, металл, стекло и фаски в пространстве модели),
-`outline.blood` (внешний контур и рёбра по глубине, нормали, объекту и
-материалу) и `palette.blood` (палитры 16/32/64/128 цветов с упорядоченным
-дизерингом Байера). Пакеты фильтров исполняются в песочнице с `caps: []`;
-скомпилированные бинарники кешируются, тёплые воркеры переиспользуются между
-кадрами, а смена числовых `--filter-param` не запускает перекомпиляцию.
-TOML-конвейеры (`--filter-config`) требуют `--trust-filters`; MCP и VS Code
-держат фильтры недоверенными до явного разрешения. Подробности:
-[docs/blood-filters.md](docs/blood-filters.md) и
-[filters/README.md](filters/README.md). Эти фильтры, `guide` и `capabilities`
-не входят в релиз 0.14.0; базовому примеру и остальному README Blood не нужен.
+Встроенные фильтры в [filters/](filters/README.md) — необязательные ступени
+одной цепочки:
+
+- `patina.blood` — износ краски, ржавчина, грязь, металл, стекло и фаски в
+  пространстве модели.
+- `outline.blood` — внешний контур и рёбра по глубине, нормали, объекту и
+  материалу.
+- `palette.blood` — палитры 16/32/64/128 цветов с упорядоченным дизерингом
+  Байера.
+- `console.blood` — печатная отделка из 48 оттенков с холодными тенями,
+  тёплыми светами, трёхмерным зерном в локальных координатах детали и
+  упорядоченным дизерингом Байера. Параметры: `cells=8` (плотность зерна в
+  ячейках на блок, 0.125–96), `dither=0.63` (0–1) и `mix=1` (0–1; `mix=0`
+  полностью обходит ступень Console).
+
+Одна проверенная команда для существующей сцены в стиле Maquette:
+
+```bash
+iso-scene render examples/studio/studio.scene --style maquette --supersample 1 \
+  --filter filters/console.blood --filter-param cells=8 \
+  --filter-param dither=0.63 --filter-param mix=1 -o studio-console.png
+```
+
+**Console в VS Code.** Откройте папку как доверенное рабочее пространство и
+включите `isoScene.trustBloodFilters` (по умолчанию выключено). В панели
+предпросмотра (`Scene: открыть предпросмотр`) раскройте **Эффекты → Console**
+под кнопками `Pixel Art` / `Loft` / `Maquette`; блок виден на вкладках
+**Изометрия**, **Как на карте**, **Примерка** и **Материалы**. В редакторе
+сцены (`Scene: редактировать сцену`) он находится в правой боковой панели
+между **Модели** и **Объекты**. Поставьте **Включить Console**, чтобы
+появились ползунки: **Плотность зерна** (`яч./бл.`, логарифмическая шкала
+0.125–96), **Дизеринг** (%) и **Сила эффекта** (%). Удерживайте **Показать
+оригинал** (или Space/Enter, когда кнопка в фокусе), чтобы сравнить с кадром
+без Console; отпустите, чтобы вернуться. **Сбросить** возвращает 8 / 63 / 100.
+В редакторе дизеринг и сила показаны в процентах (`63%` = `0.63`,
+`100%` = `1`).
+
+Пакеты фильтров исполняются в песочнице с `caps: []`; скомпилированные
+бинарники кешируются, тёплые воркеры переиспользуются между кадрами, а смена
+числовых `--filter-param` не запускает перекомпиляцию. TOML-конвейеры
+(`--filter-config`) требуют `--trust-filters`; MCP — `iso-scene mcp
+--trust-filters`, а VS Code — одновременно доверенного рабочего пространства и
+`isoScene.trustBloodFilters`. Обычный рендер работает без Blood; контракт и
+единицы измерения — в [docs/blood-filters.md](docs/blood-filters.md) и
+[filters/README.md](filters/README.md).
 
 ## Что можно получить
 

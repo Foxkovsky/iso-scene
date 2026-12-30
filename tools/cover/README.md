@@ -32,19 +32,41 @@ them labelled with its source line. It is kept as a working comparison only.
 
 ## Requirements
 
-- `iso-scene` built from this source tree (`cargo build --release`); the cover
-  layers and patina plate use Blood filters in `filters/` and `tools/cover/cover_riso.blood`
+- `iso-scene` built from this source tree (`cargo build --release`). The cover
+  layers and patina plate use Blood filters in `filters/` and
+  `tools/cover/cover_riso.blood`, so the published 0.14.0 release binary cannot
+  rebuild them.
+- A Blood compiler for those filters. Ensure the executable `blood`
+  (`blood.exe` on Windows) is discoverable through
+  `ISO_SCENE_BLOOD=/path/to/blood` or `PATH`. `ISO_SCENE_BLOOD` is checked
+  first; if it names a missing file, lookup fails instead of falling back to
+  `PATH`. Check availability with `iso-scene capabilities --json`
+  (`extensions.blood_filters.available` and `version`) and
+  `iso-scene guide filters`. Compiled filter binaries are cached under
+  `ISO_SCENE_FILTER_CACHE` or `XDG_CACHE_HOME/iso-scene/blood-filters`, so a
+  fresh cache directory is enough for a clean rebuild.
 - Python 3 with Pillow; `python3-markdown` is optional and only used for the
   README light/dark 360/900 previews
 - Chromium (headless screenshots) and `cwebp` (lossless WebP)
 - System fonts: URW Gothic, Ubuntu Sans, Ubuntu Mono, DejaVu Sans, DejaVu Sans Mono
   (on Debian/Ubuntu/Mint: `fonts-urw-base35`, `fonts-ubuntu`, `fonts-dejavu-core`)
 
+**Published release vs source build.** The published 0.14.0 release does not
+contain Blood filters, `Console`, `guide` or `capabilities`. A CLI or VSIX built
+locally from this source tree may still report version `0.14.0` (the package
+manifest has not been bumped yet). Do not use the version number to tell them
+apart: check `iso-scene guide filters` (it lists `console.blood`),
+`iso-scene capabilities --json`, or whether the extension shows
+**Эффекты → Console**. The cover generator needs the source-built CLI plus the
+Blood compiler; a plain `iso-scene render` without `--filter` works with the
+published release.
+
 ## Rebuild
 
 From the repository root:
 
 ```bash
+export ISO_SCENE_BLOOD=/path/to/blood   # or put `blood` in PATH
 cargo build --release
 python3 tools/cover/build.py
 ```
