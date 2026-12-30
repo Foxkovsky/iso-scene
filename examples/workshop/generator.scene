@@ -1,0 +1,15 @@
+version 1;
+
+include "generator.model";
+
+render iso;
+scale 56;
+canvas (6.6, 4.3, 4.3);
+sun (135, 55);
+ambient 0.38;
+shadow (0.32, 0.55);
+halo (14, 1.5);
+background transparent;
+
+place generator at (0.4, 0.4, 0) rot 0;
+place cable_coil at (4.9, 2.7, 0) rot 0;

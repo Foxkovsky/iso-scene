@@ -1,0 +1,9 @@
+name = "Galvanised tube steel"
+color = "#8B959D"
+right = "#6B747E"
+left = "#525C67"
+outline = "#2C333B"
+inner_outline_strength = 0.33
+roughness = 0.32
+metallic = 0.78
+specular = 0.65

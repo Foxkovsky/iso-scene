@@ -1,0 +1,9 @@
+name = "Signal enamel"
+color = "#DE5A3C"
+right = "#BB4230"
+left = "#95322B"
+outline = "#5E2626"
+inner_outline_strength = 0.33
+roughness = 0.42
+metallic = 0.0
+specular = 0.40

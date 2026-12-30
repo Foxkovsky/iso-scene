@@ -1,0 +1,14 @@
+version 1;
+
+include "generator.model";
+
+render iso;
+scale 96;
+canvas (5.6, 4.0, 3.9);
+sun (135, 55);
+ambient 0.38;
+shadow (0.32, 0.55);
+halo (14, 1.5);
+background transparent;
+
+place generator at (0.4, 0.4, 0) rot 0;

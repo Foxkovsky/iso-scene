@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>IsoScene — One object, three projections</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1400px;height:840px;overflow:hidden}
+body{background:#F4EEE2;color:#1A1715;font-family:'Ubuntu Sans','Ubuntu','DejaVu Sans',sans-serif;position:relative}
+.grain{position:absolute;inset:0;background:url('{{GRAIN}}');background-size:885px 849px;opacity:.45;z-index:0}
+.edge{position:absolute;inset:22px;border:1px solid rgba(26,23,21,.22);z-index:1;pointer-events:none}
+.wrap{position:relative;z-index:2;padding:42px 48px 44px;height:840px;display:flex;flex-direction:column}
+.head{display:flex;justify-content:space-between;align-items:flex-end;gap:30px;padding-bottom:18px;border-bottom:1.5px solid #1A1715}
+.kicker{font-family:'Ubuntu Mono','DejaVu Sans Mono',monospace;font-size:13px;color:#B8301C;font-weight:700;margin-bottom:4px}
+h2{font-family:'URW Gothic','DejaVu Sans',sans-serif;font-weight:600;font-size:46px;line-height:1;letter-spacing:-.025em}
+.sub{font-size:17px;line-height:1.35;color:#4C453D;margin-top:8px}
+.meta{font-family:'Ubuntu Mono','DejaVu Sans Mono',monospace;font-size:12.5px;line-height:1.6;color:#5A5248;text-align:right;white-space:nowrap}
+.meta b{color:#1A1715;font-weight:700}
+.grid{display:grid;grid-template-columns:620px 1fr;gap:24px;margin-top:22px;flex:1;min-height:0}
+.panel{background:#FBF7ED;border:1px solid rgba(26,23,21,.16);border-radius:10px;padding:18px 20px 16px;display:flex;flex-direction:column;position:relative;overflow:hidden}
+.panel .tag{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.panel .name{font-family:'URW Gothic','DejaVu Sans',sans-serif;font-weight:600;font-size:23px;letter-spacing:-.01em}
+.panel .cmd{font-family:'Ubuntu Mono','DejaVu Sans Mono',monospace;font-size:12px;color:#5A5248;white-space:nowrap}
+.stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;margin-top:8px}
+.stage img{max-width:100%;max-height:100%;width:auto;height:auto;display:block}
+.big .stage img{max-height:508px}
+.rightcol{display:flex;flex-direction:column;gap:24px;min-height:0}
+.rightcol .panel{flex:1}
+.rightcol .stage img{max-height:225px}
+</style>
+</head>
+<body>
+<div class="grain" aria-hidden="true"></div><div class="edge" aria-hidden="true"></div>
+<main class="wrap">
+  <header class="head">
+    <div>
+      <div class="kicker">Fig. 02</div>
+      <h2>One object, three projections</h2>
+      <p class="sub">The same generator geometry rendered isometrically and along two orthographic axes. No redraw.</p>
+    </div>
+    <div class="meta"><b>examples/workshop/generator.scene</b><br>generator.model, 4.2 × 2.8 blocks<br>iso-scene 0.14.0</div>
+  </header>
+  <div class="grid">
+    <section class="panel big">
+      <div class="tag"><div class="name">Isometric</div><div class="cmd">--style pixel-art --palette 64</div></div>
+      <div class="stage"><img src="{{GEN_ISO}}" alt="Isometric pixel-art diesel generator in a tubular roll frame with a yellow cable coil" width="616" height="552"></div>
+    </section>
+    <div class="rightcol">
+      <section class="panel">
+        <div class="tag"><div class="name">Top</div><div class="cmd">--view top</div></div>
+        <div class="stage"><img src="{{GEN_TOP}}" alt="Top orthographic view of the generator showing the fuel tank, frame and cable reel" width="375" height="246"></div>
+      </section>
+      <section class="panel">
+        <div class="tag"><div class="name">Side</div><div class="cmd">--view side --rotate 270</div></div>
+        <div class="stage"><img src="{{GEN_SIDE}}" alt="Side orthographic view of the generator showing the frame, filler cap, alternator vents and cable reel" width="341" height="246"></div>
+      </section>
+    </div>
+  </div>
+</main>
+</body>
+</html>

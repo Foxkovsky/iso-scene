@@ -1,0 +1,25 @@
+version 1;
+
+material oak = "materials/oak.toml";
+material steel = "materials/steel.toml";
+
+object crate (1.4, 1.4) {
+    box at (0.06, 0.06, 0) size (1.28, 1.28, 1.1) material oak;
+    box at (0, 0, 1.1) size (w, d, 0.14) bevel 0.05 material oak;
+    for i in 0..2 {
+        box at (0, 0.16 + 1.08 * i, 0.14) size (0.1, 0.16, 0.96) material steel;
+        box at (1.3, 0.16 + 1.08 * i, 0.14) size (0.1, 0.16, 0.96) material steel;
+    }
+    box at (0.14, 1.36, 0.42) size (1.12, 0.06, 0.2) material steel;
+}
+
+render iso;
+scale 64;
+canvas (4.2, 3.9, 3.2);
+sun (135, 52);
+ambient 0.36;
+shadow (0.32, 0.55);
+background transparent;
+
+place crate at (0.45, 0.45, 0) rot 0;
+place crate at (1.95, 1.4, 0) rot 90;

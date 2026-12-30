@@ -1,0 +1,9 @@
+name = "Dial face"
+color = "#F7F1DE"
+right = "#E2D8C0"
+left = "#C5BBA4"
+outline = "#6F6456"
+inner_outline_strength = 0.33
+roughness = 0.35
+metallic = 0.0
+specular = 0.5

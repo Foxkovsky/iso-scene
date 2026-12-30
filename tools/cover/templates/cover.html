@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>IsoScene — Turn code into art</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1600px;height:900px;overflow:hidden}
+body{background:#1A1715;color:#F4EEE2;font-family:'Ubuntu Sans','Ubuntu','DejaVu Sans',sans-serif;position:relative}
+.grain{position:absolute;inset:0;background:url('{{GRAIN}}');background-size:885px 849px;opacity:.5;z-index:0}
+.edge{position:absolute;inset:20px;border:1.5px solid rgba(244,238,226,.4);z-index:30;pointer-events:none}
+.marks{position:absolute;inset:20px;z-index:31;pointer-events:none}
+.reg{position:absolute;width:22px;height:22px}
+.reg:before,.reg:after{content:'';position:absolute;background:#E8452C}
+.reg:before{left:10px;top:0;width:2px;height:22px}
+.reg:after{top:10px;left:0;height:2px;width:22px}
+.reg.tl{left:-2px;top:-2px}.reg.tr{right:-2px;top:-2px}.reg.bl{left:-2px;bottom:-2px}.reg.br{right:-2px;bottom:-2px}
+
+.topbar{position:absolute;left:58px;right:58px;top:44px;display:flex;align-items:center;justify-content:space-between;z-index:10}
+.brand{display:flex;align-items:center;gap:11px;font-weight:500;font-size:14.5px;letter-spacing:.01em;color:#F4EEE2}
+.brand svg{width:34px;height:34px;display:block}
+.topmeta{display:flex;gap:24px;font-family:'Ubuntu Mono','DejaVu Sans Mono',monospace;font-size:13px;letter-spacing:.01em;color:#A79E90}
+.topmeta b{color:#E8452C;font-weight:700}
+
+.title{position:absolute;left:54px;top:86px;font-family:'URW Gothic','DejaVu Sans',sans-serif;font-weight:600;font-size:176px;line-height:.88;letter-spacing:-.03em;color:#F4EEE2;z-index:10;white-space:nowrap}
+.title .dot{color:#E8452C}
+
+.slogan{position:absolute;left:58px;top:346px;font-family:'URW Gothic','DejaVu Sans',sans-serif;font-weight:600;font-size:96px;line-height:.93;letter-spacing:-.03em;color:#E8452C;z-index:10}
+.slogan span{display:block}
+
+.lead{position:absolute;left:60px;top:552px;width:594px;font-size:20px;line-height:1.44;font-weight:400;color:#F4EEE2;z-index:10;text-wrap:balance}
+.lead b{color:#E8452C;font-weight:700}
+.code{position:absolute;left:58px;top:666px;width:566px;background:#11100E;border:1.5px solid rgba(244,238,226,.28);border-radius:8px;padding:13px 18px 15px;z-index:10}
+.code .cap{display:flex;justify-content:space-between;font-family:'Ubuntu Mono','DejaVu Sans Mono',monospace;font-size:12.5px;letter-spacing:.01em;color:#A79E90}
+.code .cap i{font-style:normal;color:#E8452C}
+.code pre{margin-top:6px;font-family:'Ubuntu Mono','DejaVu Sans Mono',monospace;font-size:18px;line-height:1.35;color:#F4EEE2;white-space:nowrap}
+.code .kw{color:#E8452C;font-weight:700}
+.stack{position:absolute;left:60px;top:774px;font-family:'Ubuntu Mono','DejaVu Sans Mono',monospace;font-size:12.5px;letter-spacing:.01em;color:#A79E90;z-index:10}
+.credit{position:absolute;left:60px;top:804px;font-family:'Ubuntu Mono','DejaVu Sans Mono',monospace;font-size:12px;letter-spacing:.01em;color:#A79E90;z-index:10}
+
+.art{position:absolute;right:0;top:0;width:820px;height:900px;z-index:4}
+.sun{position:absolute;right:88px;top:152px;width:560px;height:560px;border-radius:50%;background:#E8452C;z-index:1}
+.ghost{position:absolute;right:84px;top:142px;width:700px;z-index:2;opacity:.95}
+.ghost img{display:block;width:100%;height:auto}
+.hero{position:absolute;right:48px;top:120px;width:700px;z-index:3;filter:drop-shadow(0 18px 24px rgba(0,0,0,.45))}
+.hero img{display:block;width:100%;height:auto}
+.fig{position:absolute;right:58px;bottom:52px;z-index:8;font-family:'Ubuntu Mono','DejaVu Sans Mono',monospace;font-size:12px;letter-spacing:.01em;color:#F4EEE2;text-align:right;line-height:1.5}
+.fig b{color:#E8452C;font-weight:700}
+</style>
+</head>
+<body>
+<div class="grain" aria-hidden="true"></div>
+<div class="edge" aria-hidden="true"></div>
+<div class="marks" aria-hidden="true"><div class="reg tl"></div><div class="reg tr"></div><div class="reg bl"></div><div class="reg br"></div></div>
+
+<header class="topbar">
+  <div class="brand">
+    <svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="IsoScene mark">
+      <polygon points="32,22 53,33.5 32,45 11,33.5" fill="#E8452C"/>
+      <polygon points="11,33.5 32,45 32,60 11,48.5" fill="#F4EEE2"/>
+      <polygon points="53,33.5 32,45 32,60 53,48.5" fill="#A79E90"/>
+      <rect x="46" y="14" width="8" height="8" fill="#F4EEE2"/>
+      <rect x="55" y="6" width="5" height="5" fill="#E8452C"/>
+    </svg>
+    <span>Rust compiler for pixel-art scenes</span>
+  </div>
+  <div class="topmeta"><span>Code → 2:1 pixel art</span><span>Rust 1.85+</span></div>
+</header>
+
+<h1 class="title">Iso<span class="dot">Scene</span></h1>
+<p class="slogan"><span>Turn code</span><span>into art</span></p>
+<p class="lead">Describe a scene in a small C-like language. <b>IsoScene</b> compiles it into isometric pixel art, orthographic views, sprites and maps.</p>
+<figure class="code">
+  <div class="cap"><span>workshop.scene, line 31</span><i>iso-scene render → png</i></div>
+  <pre><code><span class="kw">place</span> generator at (4.95, 5.35, 0) rot 0;</code></pre>
+</figure>
+<div class="stack">iso 2:1 / top / side / svg / sprites / tiled / vox</div>
+<div class="credit">iso-scene contributors, CC BY 4.0</div>
+
+<figure class="art">
+  <div class="sun" aria-hidden="true"></div>
+  <div class="ghost" aria-hidden="true"><img src="{{RISO_STENCIL}}" alt="" width="885" height="849"></div>
+  <div class="hero"><img src="{{WORKSHOP}}" alt="Isometric pixel-art repair workshop with a workbench, pegboard, shelves and a portable generator" width="885" height="849"></div>
+  <figcaption class="fig"><b>Fig. 01</b> — Repair workshop<br>12 × 10 blocks, 25 cm each<br>Real render, Blood risograph shadow</figcaption>
+</figure>
+</body>
+</html>

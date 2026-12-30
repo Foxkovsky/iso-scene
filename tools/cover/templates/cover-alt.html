@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>IsoScene — Cobalt &amp; Lemon cover study</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1600px;height:900px;overflow:hidden}
+body{background:#F2EDE1;color:#17306B;font-family:'Ubuntu Sans','Ubuntu','DejaVu Sans',sans-serif;position:relative}
+.grain{position:absolute;inset:0;background:url('{{GRAIN}}');background-size:885px 849px;opacity:.5;z-index:0}
+.edge{position:absolute;inset:18px;border:1.5px solid rgba(23,48,107,.55);z-index:2;pointer-events:none}
+.reg{position:absolute;width:26px;height:26px;z-index:5}
+.reg:before,.reg:after{content:'';position:absolute;background:#17306B}
+.reg:before{left:12px;top:0;width:2px;height:26px}
+.reg:after{top:12px;left:0;height:2px;width:26px}
+.reg.tl{left:6px;top:6px}.reg.tr{right:6px;top:6px}.reg.bl{left:6px;bottom:6px}.reg.br{right:6px;bottom:6px}
+
+.topbar{position:absolute;left:62px;right:62px;top:42px;height:42px;display:flex;align-items:center;justify-content:space-between;z-index:10}
+.brand{display:flex;align-items:center;gap:10px;font-weight:500;font-size:14.5px;letter-spacing:.01em}
+.brand svg{width:32px;height:32px;display:block}
+.topmeta{font-family:'Ubuntu Mono','DejaVu Sans Mono',monospace;font-size:13px;letter-spacing:.01em;color:#17306B;display:flex;gap:24px;align-items:center}
+
+.left{position:absolute;left:62px;top:102px;width:680px;z-index:10}
+.title{font-family:'URW Gothic','DejaVu Sans',sans-serif;font-weight:600;font-size:162px;line-height:.86;letter-spacing:-.03em;color:#17306B;white-space:nowrap}
+.slogan{display:inline-block;margin-top:16px;background:#F3C92C;color:#17306B;font-family:'URW Gothic','DejaVu Sans',sans-serif;font-weight:600;font-size:42px;letter-spacing:-.02em;line-height:1;padding:9px 18px 12px 16px}
+.lead{margin-top:15px;font-size:20px;line-height:1.42;font-weight:400;max-width:560px;color:#17306B;text-wrap:balance}
+.lead b{font-weight:700}
+.code{margin-top:17px;width:560px;background:#17306B;color:#F2EDE1;border-radius:10px;padding:13px 18px 15px}
+.code .cap{display:flex;justify-content:space-between;font-family:'Ubuntu Mono','DejaVu Sans Mono',monospace;font-size:12.5px;letter-spacing:.01em;color:#B9C4E0}
+.code .cap i{font-style:normal;color:#F3C92C}
+.code pre{margin-top:6px;font-family:'Ubuntu Mono','DejaVu Sans Mono',monospace;font-size:18px;line-height:1.35;white-space:pre-wrap}
+.code .kw{color:#F3C92C;font-weight:700}
+.stack{margin-top:15px;font-family:'Ubuntu Mono','DejaVu Sans Mono',monospace;font-size:12.5px;letter-spacing:.01em;color:#17306B}
+
+.right{position:absolute;right:0;top:0;width:860px;height:900px;z-index:3}
+.diamond{position:absolute;right:60px;top:26px;width:700px;height:390px;background:#F3C92C;clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%);opacity:.97}
+.workshop{position:absolute;right:24px;top:118px;width:692px;filter:drop-shadow(0 10px 0 rgba(23,48,107,.12))}
+.workshop img{display:block;width:100%;height:auto}
+
+.strip{position:absolute;left:62px;right:62px;bottom:38px;height:144px;background:#FAF6EB;border:1.8px solid #17306B;border-radius:14px;z-index:20;display:flex;align-items:center;padding:12px 18px 12px 20px;gap:12px}
+.strip-label{width:176px;flex:none;line-height:1.1}
+.strip-label .k{font-family:'Ubuntu Mono','DejaVu Sans Mono',monospace;font-size:12px;letter-spacing:.01em;color:#5F6F9B}
+.strip-label .h{font-family:'URW Gothic','DejaVu Sans',sans-serif;font-weight:600;font-size:26px;letter-spacing:-.01em;color:#17306B;margin-top:3px}
+.strip-label .f{font-family:'Ubuntu Mono','DejaVu Sans Mono',monospace;font-size:12px;color:#17306B;margin-top:5px}
+.parts{display:flex;align-items:center;gap:2px;flex:1}
+.part{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;width:86px;height:112px;position:relative}
+.part img{max-width:84px;max-height:74px;display:block}
+.part .cap{font-family:'Ubuntu Mono','DejaVu Sans Mono',monospace;font-size:12px;letter-spacing:.01em;margin-top:3px;color:#17306B;white-space:nowrap}
+.plus{font-family:'URW Gothic','DejaVu Sans',sans-serif;font-weight:600;font-size:26px;color:#17306B;margin:0 1px 18px;flex:none}
+.eq{font-family:'URW Gothic','DejaVu Sans',sans-serif;font-weight:600;font-size:28px;color:#17306B;margin:0 4px 18px;flex:none}
+.assembled{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;width:108px;height:112px}
+.assembled img{max-width:104px;max-height:78px}
+.assembled .cap{font-family:'Ubuntu Mono','DejaVu Sans Mono',monospace;font-size:12px;letter-spacing:.01em;margin-top:3px}
+.source{width:336px;flex:none;border-left:1.5px solid rgba(23,48,107,.25);padding-left:16px;font-family:'Ubuntu Mono','DejaVu Sans Mono',monospace;font-size:12px;line-height:1.42;color:#17306B}
+.source .top{display:flex;justify-content:space-between;font-size:12px;letter-spacing:.01em;color:#5F6F9B;margin-bottom:5px}
+.source b{color:#17306B}
+.source .line{background:#17306B;color:#F2EDE1;border-radius:5px;padding:5px 8px 6px;font-size:12px;line-height:1.42;overflow:hidden;white-space:nowrap}
+.source .line i{color:#F3C92C;font-style:normal}
+</style>
+</head>
+<body>
+<div class="grain" aria-hidden="true"></div><div class="edge" aria-hidden="true"></div>
+<div class="reg tl" aria-hidden="true"></div><div class="reg tr" aria-hidden="true"></div><div class="reg bl" aria-hidden="true"></div><div class="reg br" aria-hidden="true"></div>
+
+<header class="topbar">
+  <div class="brand">
+    <svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="IsoScene mark">
+      <polygon points="32,22 53,33.5 32,45 11,33.5" fill="#F3C92C"/>
+      <polygon points="11,33.5 32,45 32,60 11,48.5" fill="#17306B"/>
+      <polygon points="53,33.5 32,45 32,60 53,48.5" fill="#5F6F9B"/>
+      <rect x="46" y="14" width="8" height="8" fill="#17306B"/>
+      <rect x="55" y="6" width="5" height="5" fill="#5F6F9B"/>
+    </svg>
+    <span>Rust compiler for pixel-art scenes</span>
+  </div>
+  <div class="topmeta"><span>Code → 2:1 pixel art</span><span>Rust 1.85+</span></div>
+</header>
+
+<div class="left">
+  <h1 class="title">IsoScene</h1>
+  <p class="slogan">Turn code into art</p>
+  <p class="lead">Describe a scene in a small C-like language. <b>IsoScene</b> compiles it into isometric pixel art, orthographic views, sprites and maps.</p>
+  <figure class="code">
+    <div class="cap"><span>workshop.scene, line 31</span><i>iso-scene render → png</i></div>
+    <pre><code><span class="kw">place</span> generator at (4.95, 5.35, 0) rot 0;</code></pre>
+  </figure>
+  <div class="stack">iso 2:1 / top / side / svg / sprites / tiled / vox</div>
+</div>
+
+<figure class="right">
+  <div class="diamond" aria-hidden="true"></div>
+  <div class="workshop"><img src="{{WORKSHOP}}" alt="Isometric pixel-art repair workshop with a workbench, pegboard, shelves and a portable generator" width="885" height="849"></div>
+</figure>
+
+<figure class="strip">
+  <div class="strip-label">
+    <div class="k">Exploded view</div>
+    <div class="h">One model,<br>five parts</div>
+    <div class="f">generator.model, 4.2 × 2.8</div>
+  </div>
+  <div class="parts">
+    <div class="part"><img src="{{PART_FRAME}}" alt="Roll frame" width="582" height="589"><div class="cap">roll frame</div></div>
+    <div class="plus">+</div>
+    <div class="part"><img src="{{PART_TANK}}" alt="Fuel tank" width="518" height="367"><div class="cap">fuel tank</div></div>
+    <div class="plus">+</div>
+    <div class="part"><img src="{{PART_ENGINE}}" alt="Engine" width="457" height="423"><div class="cap">engine</div></div>
+    <div class="plus">+</div>
+    <div class="part"><img src="{{PART_ALT}}" alt="Alternator" width="449" height="437"><div class="cap">alternator</div></div>
+    <div class="plus">+</div>
+    <div class="part"><img src="{{PART_PANEL}}" alt="Control panel" width="361" height="356"><div class="cap">control</div></div>
+    <div class="eq">=</div>
+    <div class="assembled"><img src="{{GENERATOR}}" alt="Assembled generator" width="616" height="552"><div class="cap">generator</div></div>
+  </div>
+  <div class="source">
+    <div class="top"><span>fuel_tank, source</span><span><b>generator.model, line 45</b></span></div>
+    <div class="line"><i>box</i> at (0, 0, 0) size (3.06, 1.8, 0.72)<br><i>bevel</i> 0.18 material enamel;</div>
+  </div>
+</figure>
+</body>
+</html>

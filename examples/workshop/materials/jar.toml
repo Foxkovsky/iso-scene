@@ -1,0 +1,9 @@
+name = "Glass jar"
+color = "#C4E1DA"
+right = "#94BEBB"
+left = "#75A3A5"
+outline = "#3F686B"
+inner_outline_strength = 0.33
+roughness = 0.18
+metallic = 0.0
+specular = 0.75

@@ -1,0 +1,113 @@
+// Riso-print cover graphics for iso-scene.
+//
+// Turns a real iso-scene render into spot-ink print layers:
+//   mode=print    opaque paper stock with dithered ink / deep / accent inks
+//   mode=stencil  transparent paper: ink pixels only (overlay on coloured stock)
+//   mode=grain    procedural paper grain: sparse ink specks across the frame
+//
+// Parameters:
+//   mode=print                 (print|stencil|grain)
+//   paper=#F2EDE1              stock colour (print)
+//   ink=#17306B                main spot ink
+//   deep=#0E1E47               shadow ink (print)
+//   accent=#E8452C             warm highlight ink (print|stencil)
+//   threshold=0.50             ink/paper crossover (0..1)
+//   dither=0.55                ordered Bayer dot strength (0..1)
+//   contrast=1.7               tonal contrast around threshold
+//   density=0.12               speck density for mode=grain (0..1)
+//   seed=7                     deterministic seed for grain
+namespace cover_riso
+
+pub fn manifest() -> iso_filter.Manifest {
+    iso_filter.Manifest {
+        api_version: iso_filter.API_VERSION,
+        channels: iso_filter.CH_LIT | iso_filter.CH_ALPHA | iso_filter.CH_SHADE,
+    }
+}
+
+pub fn apply(frame: iso_filter.Frame, params: iso_filter.Params, mut out: Vec<u8>) {
+    let mode = params.get_str("mode", "print")
+    let paper = params.get_hex("paper", iso_filter.rgb_hex(0xF2EDE1u32))
+    let ink = params.get_hex("ink", iso_filter.rgb_hex(0x17306Bu32))
+    let deep = params.get_hex("deep", iso_filter.rgb_hex(0x0E1E47u32))
+    let accent = params.get_hex("accent", iso_filter.rgb_hex(0xE8452Cu32))
+    let threshold = iso_filter.clamp01(params.get_f32("threshold", 0.5f32))
+    let dither = iso_filter.clamp01(params.get_f32("dither", 0.55f32))
+    let contrast = params.get_f32("contrast", 1.7f32)
+    let density = iso_filter.clamp01(params.get_f32("density", 0.12f32))
+    let seed = params.get_u64("seed", 7u64)
+    let w = frame.width
+    let h = frame.height
+
+    if mode == "grain" {
+        let seed32 = seed.to_u32()
+        for y in 0u64..h {
+            for x in 0u64..w {
+                let idx = y * w + x
+                let n = iso_filter.hash3_f32(x.to_i32(), y.to_i32(), 0i32, seed32)
+                // Coarse 2x2 clumps feel more like paper fibre than single pixels.
+                let cx = (x / 2u64).to_i32()
+                let cy = (y / 2u64).to_i32()
+                let c = iso_filter.hash3_f32(cx, cy, 3i32, seed32 + 17u32)
+                let n2 = n * 0.55f32 + c * 0.45f32
+                if n2 < density {
+                    let a = clamp_alpha((density - n2) / density)
+                    iso_filter.put_rgba(mut out, idx, ink, a)
+                } else if n2 > 1.0f32 - density * 0.35f32 {
+                    iso_filter.put_rgba(mut out, idx, paper, (a_from(n2, density) * 0.5f32).to_u8())
+                }
+            }
+        }
+        return
+    }
+
+    for y in 0u64..h {
+        for x in 0u64..w {
+            let idx = y * w + x
+            let alpha = frame.alpha_at(idx)
+            if mode == "print" {
+                iso_filter.put_rgba(mut out, idx, paper, 255u8)
+            }
+            if alpha == 0u8 { continue }
+
+            let c = frame.lit_at(idx)
+            let lum = iso_filter.luma(c)
+            let hsv = iso_filter.rgb_to_hsv(c)
+            let b = iso_filter.bayer4(x, y)
+            let v = threshold + (lum - threshold) * contrast + (b - 0.5f32) * dither * 0.34f32
+            let vv = iso_filter.clamp01(v)
+
+            if mode == "stencil" {
+                if vv < threshold {
+                    let col = if hsv.y > 0.52f32 && hsv.z > 0.62f32 && lum > 0.28f32 {
+                        deep
+                    } else {
+                        ink
+                    }
+                    iso_filter.put_rgba(mut out, idx, col, 255u8)
+                }
+            } else {
+                if vv < threshold - 0.17f32 {
+                    iso_filter.put_rgba(mut out, idx, deep, 255u8)
+                } else if vv < threshold {
+                    if hsv.y > 0.46f32 && hsv.z > 0.66f32 && lum > 0.34f32 {
+                        iso_filter.put_rgba(mut out, idx, accent, 255u8)
+                    } else {
+                        iso_filter.put_rgba(mut out, idx, ink, 255u8)
+                    }
+                } else {
+                    iso_filter.put_rgba(mut out, idx, paper, 255u8)
+                }
+            }
+        }
+    }
+}
+
+priv fn clamp_alpha(x: f32) -> u8 {
+    let c = iso_filter.clamp01(x)
+    (c * 255.0f32 + 0.5f32).to_u8()
+}
+
+priv fn a_from(n: f32, density: f32) -> f32 {
+    iso_filter.clamp01((n - (1.0f32 - density * 0.35f32)) / (density * 0.35f32))
+}

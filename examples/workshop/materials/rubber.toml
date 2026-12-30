@@ -1,0 +1,9 @@
+name = "Rubber"
+color = "#2D2E34"
+right = "#222328"
+left = "#191A1E"
+outline = "#0E0F12"
+inner_outline_strength = 0.33
+roughness = 0.92
+metallic = 0.0
+specular = 0.08

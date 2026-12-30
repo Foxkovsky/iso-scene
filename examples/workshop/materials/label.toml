@@ -1,0 +1,9 @@
+name = "Safety yellow"
+color = "#F2C14E"
+right = "#D9A331"
+left = "#BC872A"
+outline = "#6E4D1F"
+inner_outline_strength = 0.33
+roughness = 0.6
+metallic = 0.0
+specular = 0.15

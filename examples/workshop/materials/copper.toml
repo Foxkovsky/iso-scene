@@ -1,0 +1,9 @@
+name = "Copper"
+color = "#D98C56"
+right = "#B36A3E"
+left = "#8F5035"
+outline = "#5A3224"
+inner_outline_strength = 0.33
+roughness = 0.3
+metallic = 0.82
+specular = 0.6

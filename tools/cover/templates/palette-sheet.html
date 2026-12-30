@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>IsoScene — выбор палитры</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:#DCD7CB;color:#161616;font-family:'Ubuntu Sans','Ubuntu','DejaVu Sans',sans-serif}
+.page{width:1200px;padding:34px 36px 40px}
+header{display:flex;align-items:flex-end;justify-content:space-between;border-bottom:2px solid #161616;padding-bottom:14px;margin-bottom:22px;gap:30px}
+h1{font-family:'URW Gothic','DejaVu Sans',sans-serif;font-weight:600;font-size:31px;letter-spacing:-.02em;margin:0;white-space:nowrap}
+.sub{font-size:13px;color:#403C36;max-width:640px;text-align:right;line-height:1.4}
+.grid{display:grid;grid-template-columns:repeat(3,360px);gap:30px 24px}
+.card{width:360px}
+.card-head{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.num{font-family:'Ubuntu Mono','DejaVu Sans Mono',monospace;font-size:12px;font-weight:700;border:1.5px solid #161616;padding:1px 7px;border-radius:99px}
+.names .ru{font-weight:700;font-size:17.5px;line-height:1.05}
+.names .en{font-size:12px;color:#48443D;margin-top:2px}
+.mini{position:relative;width:360px;height:256px;overflow:hidden;padding:18px 18px 0;border-radius:3px;box-shadow:0 1px 0 rgba(0,0,0,.18),0 6px 16px rgba(0,0,0,.10)}
+.m-grid{position:absolute;inset:0;background-image:linear-gradient(to right, currentColor 1px, transparent 1px),linear-gradient(to bottom, currentColor 1px, transparent 1px);background-size:24px 24px;opacity:.10}
+.m-shape{position:absolute;right:-44px;top:30px;width:205px;height:205px;clip-path:polygon(50% 0, 100% 50%, 50% 100%, 0 50%);opacity:.82}
+.m-title{position:relative;font-family:'URW Gothic','DejaVu Sans',sans-serif;font-weight:600;font-size:60px;line-height:.9;letter-spacing:-.03em;z-index:2;white-space:nowrap}
+.m-slogan{position:relative;font-family:'Ubuntu Sans','Ubuntu',sans-serif;font-size:16px;font-weight:700;letter-spacing:-.01em;margin-top:6px;z-index:2}
+.m-scene{position:absolute;right:4px;top:92px;width:244px;z-index:3;filter:drop-shadow(0 6px 10px rgba(0,0,0,.18))}
+.m-scene img{display:block;width:100%;height:auto}
+.m-code{position:absolute;left:0;right:0;bottom:0;height:33px;padding:8px 16px 0;font-family:'Ubuntu Mono','DejaVu Sans Mono',monospace;font-size:12px;letter-spacing:0;white-space:nowrap;z-index:4}
+.m-edge{position:absolute;left:0;top:0;width:6px;height:100%;z-index:5}
+.swatches{display:grid;grid-template-columns:1fr 1fr;gap:4px 10px;margin-top:9px}
+.sw{display:flex;align-items:center;gap:5px;font-size:12px}
+.chip{width:12px;height:12px;border-radius:2px;border:1px solid rgba(0,0,0,.25);flex:none}
+.swl{color:#4E4941}
+.sw b{font-family:'Ubuntu Mono','DejaVu Sans Mono',monospace;font-weight:700;margin-left:auto;font-size:12px}
+.scores{display:flex;justify-content:space-between;gap:6px;margin-top:9px;padding-top:8px;border-top:1px solid #BBB4A5;font-size:12px}
+.scores div{display:flex;flex-direction:column;gap:1px}
+.scores span{color:#4E4941}
+.scores b{font-size:12px;letter-spacing:1px}
+.note{margin:7px 0 0;font-size:12.5px;line-height:1.4;color:#2D2A25}
+</style>
+</head>
+<body>
+<div class="page">
+<header>
+  <h1>IsoScene: выбор палитры</h1>
+  <div class="sub">Шесть направлений, одна и та же мастерская в исходных цветах и одна строка кода. Карточка = 360 px, как миниатюра в GitHub. Старый «Графит» и сочетание RЯ (#102032 / #70E8CB / #FFCA80) не используются.</div>
+</header>
+<div class="grid">{{CARDS}}</div>
+</div>
+</body>
+</html>

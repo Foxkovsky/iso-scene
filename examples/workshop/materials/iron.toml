@@ -1,0 +1,9 @@
+name = "Cast iron"
+color = "#565B64"
+right = "#40454E"
+left = "#31353E"
+outline = "#1B1E25"
+inner_outline_strength = 0.33
+roughness = 0.55
+metallic = 0.6
+specular = 0.35

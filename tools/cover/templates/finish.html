@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>IsoScene — One model, two finishes</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1400px;height:1110px;overflow:hidden}
+body{background:#F4EEE2;color:#1A1715;font-family:'Ubuntu Sans','Ubuntu','DejaVu Sans',sans-serif;position:relative}
+.grain{position:absolute;inset:0;background:url('{{GRAIN}}');background-size:885px 849px;opacity:.45;z-index:0}
+.edge{position:absolute;inset:22px;border:1px solid rgba(26,23,21,.22);z-index:1;pointer-events:none}
+.wrap{position:relative;z-index:2;padding:42px 48px 44px;height:1110px;display:flex;flex-direction:column}
+.head{display:flex;justify-content:space-between;align-items:flex-end;gap:30px;padding-bottom:18px;border-bottom:1.5px solid #1A1715}
+.kicker{font-family:'Ubuntu Mono','DejaVu Sans Mono',monospace;font-size:13px;color:#B8301C;font-weight:700;margin-bottom:4px}
+h2{font-family:'URW Gothic','DejaVu Sans',sans-serif;font-weight:600;font-size:46px;line-height:1;letter-spacing:-.025em}
+.sub{font-size:17px;line-height:1.35;color:#4C453D;margin-top:8px;max-width:780px}
+.meta{font-family:'Ubuntu Mono','DejaVu Sans Mono',monospace;font-size:12.5px;line-height:1.6;color:#5A5248;text-align:right;white-space:nowrap}
+.meta b{color:#1A1715;font-weight:700}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:22px;flex:1;min-height:0}
+.panel{background:#FBF7ED;border:1px solid rgba(26,23,21,.16);border-radius:10px;padding:18px 20px 18px;display:flex;flex-direction:column;min-height:0}
+.phead{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.phead .name{font-family:'URW Gothic','DejaVu Sans',sans-serif;font-weight:600;font-size:24px;letter-spacing:-.01em}
+.phead .tag{font-family:'Ubuntu Mono','DejaVu Sans Mono',monospace;font-size:12px;color:#5A5248;white-space:nowrap}
+.shotwrap{margin-top:8px;display:flex;justify-content:center}
+.shot{position:relative;width:600px}
+.shot img.main{display:block;width:100%;height:auto}
+.cropmark{position:absolute;left:136px;top:133px;width:311px;height:114px;border:2px solid #B8301C;border-radius:2px;box-shadow:0 0 0 1px rgba(251,247,237,.9)}
+.cropmark span{position:absolute;left:-2px;top:-23px;background:#B8301C;color:#FBF7ED;font-family:'Ubuntu Mono','DejaVu Sans Mono',monospace;font-size:12px;line-height:1;padding:4px 7px 3px;border-radius:2px}
+.detail{margin-top:10px}
+.detail .dlabel{font-family:'Ubuntu Mono','DejaVu Sans Mono',monospace;font-size:12px;color:#5A5248;margin-bottom:5px;display:flex;justify-content:space-between}
+.detail .dlabel b{color:#1A1715;font-weight:700}
+.detail img{display:block;width:600px;height:220px;object-fit:cover;border-radius:4px;image-rendering:pixelated}
+</style>
+</head>
+<body>
+<div class="grain" aria-hidden="true"></div><div class="edge" aria-hidden="true"></div>
+<main class="wrap">
+  <header class="head">
+    <div>
+      <div class="kicker">Fig. 03</div>
+      <h2>One model, two finishes</h2>
+      <p class="sub">Same geometry, light and camera. The Blood filter adds chipped paint, rust and exposed metal in model space, so wear stays put when you rotate or move the generator.</p>
+    </div>
+    <div class="meta"><b>examples/workshop/generator-close.scene</b><br>pixel-art, 64 colours, scale 96<br>patina.blood, seed 42</div>
+  </header>
+  <div class="grid">
+    <section class="panel">
+      <div class="phead"><div class="name">Base render</div><div class="tag">iso-scene render --style pixel-art --palette 64</div></div>
+      <div class="shotwrap"><div class="shot">
+        <img class="main" src="{{CLOSE_BASE}}" alt="Base pixel-art render of the generator with smooth signal-orange enamel, clean steel frame and bright cream control panel" width="927" height="841">
+        <div class="cropmark" aria-hidden="true"><span>detail 2×</span></div>
+      </div></div>
+      <div class="detail">
+        <div class="dlabel"><span><b>Detail 2×</b>, fuel tank, filler cap and roll frame</span><span>base</span></div>
+        <img src="{{DETAIL_BASE}}" alt="Zoomed base render detail of the orange tank, brass filler cap and clean steel frame" width="960" height="352">
+      </div>
+    </section>
+    <section class="panel">
+      <div class="phead"><div class="name">Weathered with patina</div><div class="tag">+ filters/patina.blood, seed 42</div></div>
+      <div class="shotwrap"><div class="shot">
+        <img class="main" src="{{CLOSE_PATINA}}" alt="Weathered pixel-art render of the same generator with chipped enamel, rust clusters, scratched steel and aged rubber" width="927" height="841">
+        <div class="cropmark" aria-hidden="true"><span>detail 2×</span></div>
+      </div></div>
+      <div class="detail">
+        <div class="dlabel"><span><b>Detail 2×</b>, fuel tank, filler cap and roll frame</span><span>patina</span></div>
+        <img src="{{DETAIL_PATINA}}" alt="Zoomed patina render detail showing paint chips on the tank, rust spots and exposed metal scratches on the frame" width="960" height="352">
+      </div>
+    </section>
+  </div>
+</main>
+</body>
+</html>

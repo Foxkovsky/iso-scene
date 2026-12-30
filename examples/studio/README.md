@@ -32,6 +32,23 @@ iso-scene render studio.scene --style pixel-art --palette 64 -o studio.png
 iso-scene render reading.scene --style loft -o reading.png
 ```
 
+## One line moves the cat
+
+[cat-armchair.scene](cat-armchair.scene) is a copy of `studio.scene` with one
+placement changed: the cat moves from the rug into the armchair. Light, camera,
+style and scale stay the same.
+
+```diff
+-place cat at (7.5, 10.5, 0) rot 0;
++place cat at (3.50, 10.25, 1.73) rot 90;
+```
+
+```sh
+iso-scene render cat-armchair.scene --style pixel-art --palette 64 -o cat-armchair.png
+```
+
+![The same studio with the cat asleep in the armchair](cat-armchair.webp)
+
 ## Change the kit
 
 - [room.model](room.model) contains the floor, walls and window.

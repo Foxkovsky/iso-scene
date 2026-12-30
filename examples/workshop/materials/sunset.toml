@@ -1,0 +1,12 @@
+color = "#FFD061"
+right = "#F7AA41"
+left = "#EF9142"
+outline = "#AB532F"
+inner_outline_strength = 0.33
+edge_radius = 0.16
+
+[texture]
+type = "fabric"
+scale = 0.22
+strength = 0.04
+seed = 5

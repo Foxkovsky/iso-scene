@@ -1,0 +1,32 @@
+version 1;
+
+// Small repair workshop: 12 x 10 blocks (3 x 2.5 m), one block is 25 cm.
+// The portable generator stands in the marked work zone.
+include "room.model";
+include "furniture.model";
+include "generator.model";
+material boards = "materials/boards.toml";
+
+render iso;
+scale 40;
+canvas (12, 10, 9.5);
+sun (132, 52);
+ambient 0.36;
+shadow (0.34, 0.55);
+halo (14, 1.6);
+floor boards;
+background transparent;
+
+place base at (0, 0, 0) rot 0;
+place back_wall at (0, 0, 0) rot 0;
+place left_wall at (0, 0, 0) rot 0;
+place window at (0, 1.7, 0) rot 0;
+
+place workbench at (1.3, 0.55, 0) rot 0;
+place shelf at (8.75, 0.5, 0) rot 0;
+place mat at (1.8, 3.0, 0) rot 0;
+place stool at (2.15, 3.25, 0) rot 0;
+place toolchest at (1.25, 7.25, 0) rot 0;
+place safety_zone at (4.58, 5.05, 0) rot 0;
+place generator at (4.95, 5.35, 0) rot 0;
+place cable_coil at (9.4, 8.25, 0) rot 0;

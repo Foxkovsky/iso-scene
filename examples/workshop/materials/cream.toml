@@ -1,0 +1,9 @@
+name = "Warm panel enamel"
+color = "#F1E3C6"
+right = "#DCC6A4"
+left = "#C3A98A"
+outline = "#7D6355"
+inner_outline_strength = 0.33
+roughness = 0.5
+metallic = 0.0
+specular = 0.25

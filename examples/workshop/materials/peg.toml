@@ -1,0 +1,9 @@
+name = "Pegboard fibreboard"
+color = "#CFA06A"
+right = "#AE7F50"
+left = "#8F6641"
+outline = "#5D432D"
+inner_outline_strength = 0.33
+roughness = 0.85
+metallic = 0.0
+specular = 0.1
