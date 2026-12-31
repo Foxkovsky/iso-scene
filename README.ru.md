@@ -171,6 +171,23 @@ iso-scene render examples/first-scene.scene --pass normal -o normal.png
 
 ## Установка
 
+**Linux x64.** Скачайте [IsoScene 0.15.0](https://github.com/Foxkovsky/iso-scene/releases/tag/v0.15.0).
+Архив CLI включает примеры, материалы и четыре фильтра. Расширение VS Code
+содержит собственную копию CLI и фильтр Console. Для фильтров отдельно
+установите компилятор Blood. Для обычной отрисовки достаточно CLI.
+
+```bash
+sha256sum -c SHA256SUMS
+tar -xzf iso-scene-0.15.0-linux-x64.tar.gz
+./iso-scene-0.15.0-linux-x64/iso-scene --version
+code --install-extension ./iso-scene-0.15.0-linux-x64.vsix
+```
+
+Первая команда проверяет обе загрузки. Скачайте их вместе с `SHA256SUMS`
+в одну папку. Для работы только в VS Code достаточно файла VSIX.
+
+### Сборка из исходников
+
 ```bash
 git clone https://github.com/Foxkovsky/iso-scene
 cd iso-scene
@@ -179,8 +196,8 @@ cargo install --locked --path crates/scene-cli
 
 Нужен Rust 1.85 или новее. Для CLI не нужны Python, Node и GPU. Для пересборки
 иллюстраций README дополнительно нужны Python 3 с Pillow, Chromium, `cwebp`,
-системные шрифты из [tools/cover/README.md](tools/cover/README.md), сборка из
-исходников с Blood-фильтрами и компилятор Blood в `PATH` или `ISO_SCENE_BLOOD`.
+системные шрифты из [tools/cover/README.md](tools/cover/README.md), CLI
+и компилятор Blood в `PATH` или `ISO_SCENE_BLOOD`.
 
 ## Язык коротко
 
@@ -255,7 +272,7 @@ decal "textures/matrix.png" at (0.2, 2, 4) size (3, 1.6) facing +y animation mat
 42 материала мастерской и генератора; контракт рендерера — в
 [docs/backends.md](docs/backends.md).
 
-**Blood-фильтры (текущее дерево исходников, сборка из исходников):**
+**Blood-фильтры.**
 
 ```bash
 iso-scene guide filters
@@ -324,7 +341,7 @@ iso-scene render examples/studio/studio.scene --style maquette --supersample 1 \
 | `import-tiled map.tmj --models room.scene -o back` | взять определения из исходника и позиции из карты Tiled |
 | `check` / `eval` | диагностика / вычисленный граф сцены |
 | `help [тема]` / `limits` | раздел спецификации / все лимиты с кодами ошибок |
-| `guide [тема]` / `capabilities --json` | краткий справочник и машиночитаемое описание возможностей (сборка из исходников) |
+| `guide [тема]` / `capabilities --json` | краткий справочник и машиночитаемое описание возможностей |
 
 Диагностика выглядит так:
 ``room.scene:4:1: error[E0301]: unknown object `sofa` ``; коды перечислены в спецификации.
@@ -357,8 +374,8 @@ Protocol через stdio (настройки Neovim и Helix — в
 [`docs/servers.md`](docs/servers.md)).
 
 **ИИ-агенты (MCP).** `iso-scene mcp` даёт инструменты `check`, `render`
-(возвращает картинку), `export`, `help` и `limits`. Текущая сборка из
-исходников добавляет ещё `preview`, `inspect`, `multiview`, `zoom`, `compare`,
+(возвращает картинку), `export`, `help` и `limits`. Версия 0.15.0 также поддерживает
+`preview`, `inspect`, `multiview`, `zoom`, `compare`,
 `guide`, `capabilities` и `materials`; Blood-фильтры в MCP выключены до
 запуска `iso-scene mcp --trust-filters`. Для Claude Code:
 
@@ -395,8 +412,8 @@ claude mcp add iso-scene -- iso-scene mcp
 | [`docs/walls.md`](docs/walls.md) | формат `.walls`, слои стен и тени в Tiled |
 | [`docs/projections.md`](docs/projections.md) | формулы проекций и их проверки |
 | [`docs/servers.md`](docs/servers.md) | языковой сервер и MCP-сервер |
-| [`docs/blood-filters.md`](docs/blood-filters.md) | конвейер Blood-фильтров, G-buffer, песочница и доверие (сборка из исходников) |
-| [`filters/README.md`](filters/README.md) | параметры встроенных Blood-фильтров и примеры CLI (сборка из исходников) |
+| [`docs/blood-filters.md`](docs/blood-filters.md) | конвейер Blood-фильтров, G-buffer, песочница и доверие |
+| [`filters/README.md`](filters/README.md) | параметры встроенных Blood-фильтров и примеры CLI |
 | [`docs/sprite-sheet.schema.json`](docs/sprite-sheet.schema.json) | схема `sheet.json` |
 | [`tools/cover/README.md`](tools/cover/README.md) | как собираются обложка, галерейные плашки и листы поиска |
 
@@ -429,7 +446,7 @@ python3 tools/cover/build.py  # пересобрать обложку и илл�
 crates/scene-syntax/          лексер, парсер, AST, диагностика
 crates/scene-core/            вычисление, граф сцены, лимиты
 crates/scene-render/          растеризатор, изображения, материалы, G-buffer, шов SurfaceProvider
-crates/scene-filter-blood/    воркер Blood-фильтров в песочнице (дерево исходников)
+crates/scene-filter-blood/    воркер Blood-фильтров в песочнице
 crates/scene-backend-iso/     изометрия 2:1 и SVG
 crates/scene-backend-ortho/   виды сверху, спереди, сбоку
 crates/scene-backend-voxel/   вокселизация и запись VOX
@@ -440,7 +457,7 @@ crates/scene-server/          темы справки, лимиты, серве�
 crates/scene-cli/             команда `iso-scene`
 editors/vscode/               расширение VS Code
 editors/tiled/                расширение Tiled
-filters/                      встроенные Blood-фильтры (дерево исходников)
+filters/                      встроенные Blood-фильтры
 docs/                         спецификация, руководства и docs/cover.webp
 examples/                     модели, сцены и готовые WebP-превью
 tools/cover/                  генератор обложки, галерейных плашек и листов поиска
@@ -454,7 +471,7 @@ tools/cover/                  генератор обложки, галерей�
 | листы спрайтов, анимации в языке | браузерный навигатор с WASM-рендером на устройстве |
 | экспорт в Tiled со стенами, тенями и коллизиями | параметрические объекты (переопределение `w`, `d`) |
 | языковой сервер, MCP-сервер, расширение VS Code | замороженная грамматика и 1.0 |
-| встроенные Blood-фильтры, `guide`, `capabilities` (дерево исходников) | |
+| встроенные Blood-фильтры, `guide`, `capabilities` | |
 
 ## Лицензия
 

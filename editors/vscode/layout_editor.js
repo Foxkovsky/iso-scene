@@ -27,13 +27,13 @@ async function compile(run, text, base, root, signal, extraFlags = []) {
         const { stdout } = await run(['layout', file, '--base', base, ...extraFlags, '-o', png], root, signal);
         const data = JSON.parse(stdout);
         if (!Array.isArray(data.instances) || !Array.isArray(data.models) || !(data.scale > 0)) {
-            throw Error('Для редактора нужен iso-scene 0.14 или новее.');
+            throw Error('Для редактора нужен iso-scene 0.15.0 или новее.');
         }
         return { data, image: data.image ? fs.readFileSync(png, 'base64') : null };
     } catch (e) {
         const reason = String(e.message || e).replaceAll(file, 'Сцена');
         if (/unknown command|unexpected command|not a command/i.test(reason)) {
-            throw Error('Проверьте isoScene.executable. Нужен CLI с командой layout (0.14+).');
+            throw Error('Проверьте isoScene.executable. Нужен CLI версии 0.15.0 или новее.');
         }
         throw Error(reason);
     } finally {
@@ -116,7 +116,7 @@ function bind(vscode, doc, panel, run, effects = null) {
             if (signal?.aborted) throw Error('Aborted');
             const data = res.layout;
             if (!data || !Array.isArray(data.instances) || !Array.isArray(data.models) || !(data.scale > 0)) {
-                throw Error('Для редактора нужен iso-scene 0.14 или новее.');
+                throw Error('Для редактора нужен iso-scene 0.15.0 или новее.');
             }
             return { data, image: res.png_base64 || null, draft: Boolean(res.draft), metrics: res };
         }

@@ -168,6 +168,23 @@ matching sprite textures for a [game shader](docs/backends.md#sprite-relighting)
 
 ## Install
 
+**Linux x64.** Download [IsoScene 0.15.0](https://github.com/Foxkovsky/iso-scene/releases/tag/v0.15.0).
+The CLI archive includes examples, materials and four filters. The VS Code
+extension includes its own CLI and the Console filter. Only filters require
+a separate Blood compiler.
+
+```bash
+sha256sum -c SHA256SUMS
+tar -xzf iso-scene-0.15.0-linux-x64.tar.gz
+./iso-scene-0.15.0-linux-x64/iso-scene --version
+code --install-extension ./iso-scene-0.15.0-linux-x64.vsix
+```
+
+The first command verifies both downloads. Put them and `SHA256SUMS` in
+the same folder. If you only use VS Code, the VSIX alone is enough.
+
+### Build from source
+
 ```bash
 git clone https://github.com/Foxkovsky/iso-scene
 cd iso-scene
@@ -177,7 +194,7 @@ cargo install --locked --path crates/scene-cli
 Requires Rust 1.85 or newer. No Python, Node or GPU is needed for the CLI.
 Rebuilding the README images additionally needs Python 3 with Pillow, Chromium,
 `cwebp`, the system fonts listed in [tools/cover/README.md](tools/cover/README.md),
-a source build with Blood filters, and a Blood compiler in `PATH` or
+the CLI and a Blood compiler in `PATH` or
 `ISO_SCENE_BLOOD`.
 
 ## The language at a glance
@@ -253,7 +270,7 @@ material defines flat tones, `roughness`, `metallic`, `specular`, `outline`,
 materials used by the workshop and generator; the renderer contract is in
 [docs/backends.md](docs/backends.md).
 
-**Blood filters (current source tree, build from source):**
+**Blood filters.**
 
 ```bash
 iso-scene guide filters
@@ -316,7 +333,7 @@ without Blood; read [docs/blood-filters.md](docs/blood-filters.md) and
 | `import-tiled map.tmj --models room.scene -o back` | use source declarations and restore placements from Tiled |
 | `check` / `eval` | diagnostics / the evaluated scene graph |
 | `help [topic]` / `limits` | one section of the spec / every limit with its error code |
-| `guide [topic]` / `capabilities --json` | compact field guide and machine-readable feature discovery (source build) |
+| `guide [topic]` / `capabilities --json` | compact field guide and machine-readable feature discovery |
 
 Diagnostics look like ``room.scene:4:1: error[E0301]: unknown object `sofa` ``;
 codes are listed in the spec.
@@ -324,7 +341,7 @@ codes are listed in the spec.
 ## Editors and agents
 
 **Visual scene editor.** Run `Scene: создать сцену` to create a blank scene or
-copy either sample room. For an existing file, open
+copy a sample scene. For an existing file, open
 [studio.scene](examples/studio/studio.scene) and click the pencil. Drag objects,
 lift them with the Z handle, rotate them with R, or type exact coordinates in
 the inspector. Each edit updates the source and supports undo. Placements from
@@ -348,7 +365,7 @@ code --install-extension ./iso-scene.vsix --force
 stdio (Neovim and Helix setups in [`docs/servers.md`](docs/servers.md)).
 
 **AI agents (MCP).** `iso-scene mcp` exposes `check`, `render` (returns the
-image), `export`, `help` and `limits`. The current source build also adds
+image), `export`, `help` and `limits`. Version 0.15.0 also includes
 `preview`, `inspect`, `multiview`, `zoom`, `compare`, `guide`, `capabilities`
 and `materials`; Blood filters stay disabled in MCP until `iso-scene mcp
 --trust-filters`. For Claude Code:
@@ -386,8 +403,8 @@ object positions (Map → Check iso-scene Collisions).
 | [`docs/walls.md`](docs/walls.md) | `.walls` format, wall layers and shadows in Tiled |
 | [`docs/projections.md`](docs/projections.md) | projection formulas and their tests |
 | [`docs/servers.md`](docs/servers.md) | language server and MCP server |
-| [`docs/blood-filters.md`](docs/blood-filters.md) | Blood filter pipeline, G-buffer, sandbox and trust model (source build) |
-| [`filters/README.md`](filters/README.md) | bundled Blood filter parameters and CLI examples (source build) |
+| [`docs/blood-filters.md`](docs/blood-filters.md) | Blood filter pipeline, G-buffer, sandbox and trust model |
+| [`filters/README.md`](filters/README.md) | bundled Blood filter parameters and CLI examples |
 | [`docs/sprite-sheet.schema.json`](docs/sprite-sheet.schema.json) | the `sheet.json` schema |
 | [`tools/cover/README.md`](tools/cover/README.md) | how the README cover, gallery plates and research sheets are generated |
 
@@ -419,7 +436,7 @@ WebP files rebuilt from source by `tools/cover/build.py`.
 crates/scene-syntax/          lexer, parser, AST, diagnostics
 crates/scene-core/            evaluation, scene graph, limits
 crates/scene-render/          rasterizer, images, materials, G-buffer, surface seam
-crates/scene-filter-blood/    sandboxed Blood filter worker (source tree)
+crates/scene-filter-blood/    sandboxed Blood filter worker
 crates/scene-backend-iso/     2:1 isometric renderer and SVG
 crates/scene-backend-ortho/   top / front / side renderer
 crates/scene-backend-voxel/   voxelizer and VOX writer
@@ -430,7 +447,7 @@ crates/scene-server/          help topics, limits, LSP and MCP servers
 crates/scene-cli/             the `iso-scene` command
 editors/vscode/               VS Code extension
 editors/tiled/                Tiled extension
-filters/                      bundled Blood filters (source tree)
+filters/                      bundled Blood filters
 docs/                         specification, guides and docs/cover.webp
 examples/                     models, scenes and rendered WebP previews
 tools/cover/                  cover, gallery plates and research sheet generator
@@ -444,7 +461,7 @@ tools/cover/                  cover, gallery plates and research sheet generator
 | sprite sheets, animations in the language | browser navigator with on-device WASM rendering |
 | Tiled export with walls, shadows and collisions | parametric objects (`object name (w, d)` overrides) |
 | language server, MCP server, VS Code extension | frozen grammar and 1.0 |
-| bundled Blood filters, `guide`, `capabilities` (source tree) | |
+| bundled Blood filters, `guide`, `capabilities` | |
 
 ## License
 

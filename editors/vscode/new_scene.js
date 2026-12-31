@@ -6,6 +6,7 @@ const blank = 'version 1;\n\nrender iso;\nscale 24;\nbackground transparent;\n';
 const templates = [
     { label: 'Домашний кабинет', description: '29 предметов', file: 'studio.scene' },
     { label: 'Комната для чтения', description: '27 предметов', file: 'reading.scene' },
+    { label: 'Кот в кресле', description: '29 предметов', file: 'cat-armchair.scene' },
     { label: 'Пустая сцена', description: 'Один файл .scene' }
 ];
 
@@ -46,7 +47,7 @@ function register(vscode, context) {
         let uri;
         if (choice.file) {
             const [parent] = await window.showOpenDialog({
-                title: 'Где создать папку iso-scene-studio с двумя сценами и моделями?',
+                title: 'Где создать папку iso-scene-studio с примерами и моделями?',
                 defaultUri: folder, canSelectFiles: false, canSelectFolders: true, canSelectMany: false
             }) || [];
             if (!parent) return;

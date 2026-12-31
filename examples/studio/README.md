@@ -5,14 +5,14 @@
 | [![Home studio with desk, computer and record player](studio.webp)](studio.scene) | [![Reading nook with a sofa and a sleeping cat](reading.webp)](reading.scene) |
 
 Both scenes use the same four model files and 28 materials. This folder contains
-everything needed to render them with iso-scene 0.14.0. One unit represents 25 cm.
+everything needed to render them with iso-scene 0.15.0. One unit represents 25 cm.
 
 ## Try it in VS Code
 
 Open this folder as a trusted workspace. Open [studio.scene](studio.scene) and
 click the pencil in the editor toolbar, or run `Scene: редактировать сцену`.
-The Linux x64 VSIX also includes a working copy of the kit through
-`Scene: создать сцену`.
+Run `Scene: создать сцену` in the Linux x64 VSIX to copy both rooms
+and the [cat in the armchair](cat-armchair.scene) variation into a new folder.
 
 1. Select **chair** and drag it towards the desk. Set the grid step to 0.5 or hold Shift to move freely.
 2. Press **R** to rotate, **D** to duplicate, or **Delete** to remove a placement.

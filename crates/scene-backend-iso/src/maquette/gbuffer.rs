@@ -1167,13 +1167,13 @@ fn render_gbuffer_inner(
                 }
                 depth_sum += d;
                 if need_local {
-                    for k in 0..3 {
-                        local_sum[k] += f64::from(sub.local_pos[at][k]);
+                    for (sum, component) in local_sum.iter_mut().zip(sub.local_pos[at]) {
+                        *sum += f64::from(component);
                     }
                 }
                 if need_world {
-                    for k in 0..3 {
-                        world_sum[k] += f64::from(sub.world_pos[at][k]);
+                    for (sum, component) in world_sum.iter_mut().zip(sub.world_pos[at]) {
+                        *sum += f64::from(component);
                     }
                 }
                 win_count += 1.0;
@@ -1238,8 +1238,8 @@ fn render_gbuffer_inner(
                     let a = f64::from(res.alpha);
                     alpha_sum += a;
                     if need_lit {
-                        for k in 0..3 {
-                            lit_sum[k] += f64::from(res.lit_linear[k]) * a;
+                        for (sum, component) in lit_sum.iter_mut().zip(res.lit_linear) {
+                            *sum += f64::from(component) * a;
                         }
                     }
                     if sid == best_sid {

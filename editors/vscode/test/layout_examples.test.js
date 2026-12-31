@@ -11,7 +11,7 @@ const { edit, range } = require('../layout_source');
 
 const repo = path.resolve(__dirname, '../../..');
 const cli = process.env.ISO_SCENE || path.join(repo, 'target/release/iso-scene');
-for (const [file, count] of [['studio', 29], ['reading', 27]]) {
+for (const [file, count] of [['studio', 29], ['reading', 27], ['cat-armchair', 29]]) {
     test(file + ' renders as a standalone project and every object is editable', t => {
         const root = fs.mkdtempSync(path.join(os.tmpdir(), 'iso-example-'));
         t.after(() => fs.rmSync(root, { recursive: true, force: true }));
